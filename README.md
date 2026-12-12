@@ -39,6 +39,25 @@ frontends talk to the same backend on port 8000. The database
 (`backend/claimdesk.db`) is seeded from `data/seed_claims.json` on first
 startup; `POST /api/admin/reset` returns it to exactly the seed state.
 
+### Optional: background SLA scheduler
+
+The SLA job (missing-document reminders, auto-close, breach detection — rules
+B5) always runs **on demand** via `POST /api/admin/run-sla` (the judges'
+script uses this). To additionally run it periodically in the background:
+
+```
+set CLAIMDESK_SCHEDULER=on            # enable (default: off)
+set CLAIMDESK_SCHEDULER_MINUTES=15    # interval, minimum 5 (default: 15)
+python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
+```
+
+Scheduling is **off by default** on purpose: tests and the official checker
+reset the database and drive the SLA job on demand, and a background job must
+never mutate claim state underneath them. When enabled, the first background
+run happens after one full interval (never immediately at startup), uses the
+same serialized SLA service as the endpoint (the two can never overlap), and
+timestamps everything with the centralized IST clock.
+
 ## Architecture
 
 ```
@@ -46,6 +65,8 @@ customer app (React :3000)  ─┐
 ops app (React :3001)        ┼─> FastAPI backend (:8000) ─> SQLite (backend/claimdesk.db)
 check_practice.py (judges)  ─┘         │
                                    routes -> services -> models
+                                   engine/ (pure triage rules) +
+                                   sla_service + scheduler (rules B5)
                                    audit_events: append-only, written in the
                                    same transaction as every change
 ```

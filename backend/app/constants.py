@@ -152,3 +152,25 @@ FLAG_ORDER = (
     "EXCLUSION",
     "NCB_ADVISORY",
 )
+
+# ---- Level 2: SLA job (02-rules B5) ----
+# Quoted from the rules table; nothing tuned to make the seed pass.
+
+# S1: "DOCS_PENDING, fewer than 3 reminders sent" — S2: "3 reminders already sent".
+REMINDER_MAX = 3
+# S1: "at least 72 hours since the last reminder (or since status_updated_at
+# if no reminder has been sent)".
+REMINDER_INTERVAL_HOURS = 72
+# S2: "at least 15 days since status_updated_at" -> AUTO_CLOSED.
+AUTO_CLOSE_DAYS = 15
+# S3 ("more than 48 hours" -> strict) reuses REVIEW_SLA_HOURS above.
+
+# Actor name on SLA audit events (engine triage uses "engine").
+SLA_ACTOR = "sla"
+
+# B4 outbox templates for the SLA job.
+TEMPLATE_REMINDER = "REMINDER"
+TEMPLATE_AUTO_CLOSED = "AUTO_CLOSED"
+TEMPLATE_SLA_BREACH = "SLA_BREACH"
+RECIPIENT_CUSTOMER = "customer"
+RECIPIENT_OPS_LEAD = "ops_lead"

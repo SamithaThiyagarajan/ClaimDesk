@@ -356,10 +356,43 @@ Resets the database to exactly the seed data; clears generated claims, audit
 events, notes and notifications. Transactional.
 Response `200`: `{"ok": true, "counts": {"policies": 12, "garages": 11, "claims": 13, "estimate_lines": 36}}`
 
-### `POST /api/admin/run-sla` — **not implemented yet (Level 2)**
+### `POST /api/admin/run-sla`
 
-Contract will be `{"now": "2026-12-12T18:00:00"}` →
-`{"actions": [{"claim_id": "...", "action": "REMINDER_SENT|AUTO_CLOSED|SLA_BREACH"}]}`.
+Runs the SLA job (rules B5) once, as of the supplied `now`. The same service
+the optional background scheduler uses; the two are serialized and can never
+overlap. Every timestamp the job writes (`last_reminder_at`,
+`status_updated_at`, notification `created_at`, audit timestamps) is the
+supplied `now` — the call is fully deterministic.
+
+Request: `{"now": "2026-12-12T18:00:00"}` — `now` is required and must be an
+IST timestamp without timezone suffix. Malformed values (or a timezone
+suffix) → `422` with a friendly detail.
+
+Response `200` (exact contract — only claims that got an action **this run**):
+```json
+{"actions": [{"claim_id": "CL-0111", "action": "REMINDER_SENT"},
+             {"claim_id": "CL-0113", "action": "AUTO_CLOSED"},
+             {"claim_id": "CL-0115", "action": "SLA_BREACH"}]}
+```
+
+Rules applied (per claim, in claim_id order, at most one action per claim per
+run):
+
+| # | Condition | Action | Side effects |
+|---|---|---|---|
+| S1 | DOCS_PENDING, fewer than 3 reminders sent, ≥ 72h since the last reminder (or since `status_updated_at` if none) | `REMINDER_SENT` | `reminders_sent` += 1, `last_reminder_at` = now, REMINDER outbox (customer), customer-visible audit event. `status_updated_at` untouched. |
+| S2 | DOCS_PENDING, 3 reminders already sent, ≥ 15 days since `status_updated_at` | `AUTO_CLOSED` | status → AUTO_CLOSED (terminal), `status_updated_at` = now, AUTO_CLOSED outbox (customer), customer-visible audit event |
+| S3 | MANUAL_REVIEW or SENIOR_REVIEW, **more than** 48h since `status_updated_at` | `SLA_BREACH` | SLA_BREACH outbox (**ops lead only**), internal audit event (`visible_to_customer=false`, never on the customer timeline) |
+
+Idempotency: repeating the same request generates no duplicate actions —
+S1's clock moves with each reminder, S2/S3 only apply while the claim sits in
+the triggering status, and S3 is deduplicated **per status stay** (no new
+breach notification while none exists with `created_at >= status_updated_at`;
+ops moving the claim to another review status starts a new stay and a fresh
+breach may fire — implementation decision, the contract is silent on repeats).
+
+`POST /api/admin/reset` clears every generated notification, audit event and
+SLA state, restoring the seed's original reminder counts and timestamps.
 
 ---
 
@@ -369,6 +402,7 @@ Every modification writes an `audit_events` row in the same transaction as the
 change: `id, claim_id, timestamp, actor, event_type, from_status, to_status,
 text, visible_to_customer`. Event types: `CLAIM_CREATED`, `TRIAGE` (Level 2
 engine decision record, actor `engine`, always internal),
-`STATUS_CHANGED` (human and engine moves), `DOCUMENTS_SUBMITTED`, `NOTE`,
-`ESTIMATE_UPDATED`. Seed claims carry **no** invented history — rows exist
-only for actions that actually happened.
+`STATUS_CHANGED` (human, engine and SLA auto-close moves), `DOCUMENTS_SUBMITTED`,
+`NOTE`, `ESTIMATE_UPDATED`, `REMINDER_SENT` (SLA, customer-visible),
+`SLA_BREACH` (SLA, always internal). Seed claims carry **no** invented
+history — rows exist only for actions that actually happened.

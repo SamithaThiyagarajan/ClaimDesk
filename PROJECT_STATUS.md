@@ -199,6 +199,47 @@ where the backend exposes them.
 unevaluated by design (flags/rule fields null) — evaluation runs on new
 claims and re-evaluation triggers only.
 
+### Level 2 — SLA job (rules B5) + scheduler (uncommitted, this change set)
+
+`services/sla_service.py` implements the contract table exactly, one action
+per claim per run, evaluated S1 → S2 → S3:
+- **S1** DOCS_PENDING, < 3 reminders, ≥ 72h since last reminder (or since
+  `status_updated_at` if none) → REMINDER outbox (customer), `reminders_sent`
+  += 1, `last_reminder_at` = supplied now, customer-visible audit event;
+  `status_updated_at` deliberately untouched (it backs the S2 clock).
+- **S2** DOCS_PENDING, 3 reminders sent, ≥ 15 days since `status_updated_at`
+  → AUTO_CLOSED (terminal), AUTO_CLOSED outbox (customer), customer-visible
+  audit event.
+- **S3** MANUAL_REVIEW / SENIOR_REVIEW, **more than** 48h since
+  `status_updated_at` → SLA_BREACH outbox to the **ops lead only**, internal
+  audit event (`visible_to_customer=false`; never on the customer timeline).
+
+`POST /api/admin/run-sla {"now"}` returns exactly
+`{"actions": [{"claim_id", "action": REMINDER_SENT|AUTO_CLOSED|SLA_BREACH}]}`
+(only claims actioned this run); `now` is required, malformed values → 422.
+Every timestamp written is the supplied `now` (deterministic). Implementation
+decisions where the contract is silent: one action per claim per run;
+reminders never touch `status_updated_at`; S3 deduplicated per status stay
+(no repeat while a breach notification exists with
+`created_at >= status_updated_at` — ops moving the claim starts a new stay).
+
+**Scheduler** (`services/scheduler_service.py`): background daemon thread,
+OFF by default (`CLAIMDESK_SCHEDULER=on` enables; interval
+`CLAIMDESK_SCHEDULER_MINUTES`, default 15, floor 5) so tests and the official
+checker are never disturbed; waits a full interval before the first run
+(never executes at startup); uses the centralized IST clock and the same
+serialized service as the endpoint (process-wide lock prevents overlapping
+runs); a failing run is logged and rolled back without killing the server.
+Reset clears all generated notifications/audit/SLA state and restores the
+seed's reminder counts and timestamps.
+
+Verified: 19 dedicated tests (exact boundaries: 72h ±1s, 15d ±1s, 48h ±1s,
+max reminders, repeated runs, terminal blocking, privacy, reset, scheduler
+config); seed run at `2026-12-12T18:00:00` produces exactly
+CL-0111 REMINDER_SENT, CL-0113 AUTO_CLOSED, CL-0115 SLA_BREACH (and no
+action for CL-0112/0114/0116); an immediate repeat produces no duplicates;
+official checker 7/7 with the SLA smoke answering 3 actions.
+
 ## Architecture
 
 ```
@@ -251,8 +292,8 @@ node ops-app/scripts/verify-ops.mjs                                   # ops-app 
 ## Test results (latest run)
 
 ```
-Backend:          136 passed, 0 failed  (28s)  — incl. 27 pure-engine rule/boundary tests
-Practice checker: 7/7 claims match (isolated DB)
+Backend:          155 passed, 0 failed  (36s)  — incl. 27 engine + 19 SLA tests
+Practice checker: 7/7 claims match + SLA smoke (3 actions) (isolated DB)
 Customer app:     ALL CHECKS PASSED     (customer-app/scripts/verify.mjs)
 Ops app:          ALL CHECKS PASSED     (ops-app/scripts/verify-ops.mjs)
 Production build: vite build clean (both frontends)
@@ -326,10 +367,8 @@ claims through the same payload builder the wizard UI uses:
 
 ## Pending for Level 3 (not started, by design)
 
-- SLA job S1–S3 + `POST /api/admin/run-sla` (S1 reminder, S2 auto-close,
-  S3 breach to ops lead) — contract defined in API.md; the only remaining
-  Level 2 item, deferred by user to the next pass
-- Anything beyond the Level 2 scope (no external AI calls per instructions)
+- Anything beyond the Level 2 scope (no external AI calls per instructions) —
+  Level 2 is complete: engine, integration, notifications and SLA job.
 
 ## Known limitations
 
@@ -338,7 +377,9 @@ claims through the same payload builder the wizard UI uses:
 - Seed claims keep their recorded outcomes exactly as supplied (flags/rule
   fields null — the engine never rewrites history); new claims and
   re-evaluation triggers get full Level 2 decisions
-- `POST /api/admin/run-sla` not implemented yet (next pass; see Pending)
+- The SLA scheduler is off by default (deliberate: the official checker and
+  tests reset the database; enable with `CLAIMDESK_SCHEDULER=on`); on-demand
+  `run-sla` is always available and is what the judges' script uses
 - SQLite single-writer: adequate for the buildathon scale
 - Ops app: no explicit SLA/overdue indicator exists in the queue API, so the
   queue displays time-in-status (from `hours_in_status`) and preserves the

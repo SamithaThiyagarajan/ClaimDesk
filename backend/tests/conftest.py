@@ -5,6 +5,13 @@ from fastapi.testclient import TestClient
 
 from backend.app.main import create_app
 
+# The background SLA scheduler is off by default, but a developer's shell may
+# export CLAIMDESK_SCHEDULER=on — tests must never have a background job
+# mutating claim state underneath them (rule B5 runs are driven explicitly).
+import os
+
+os.environ["CLAIMDESK_SCHEDULER"] = "off"
+
 
 @pytest.fixture()
 def db_url(tmp_path) -> str:

@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from backend.app import config, database
 from backend.app.routes import admin, claims, garages, meta, ops, policies, track
-from backend.app.services import seed_service
+from backend.app.services import scheduler_service, seed_service
 
 # Columns added after the first release. SQLite cannot add them via
 # create_all on an existing database, so startup ALTERs the table when a
@@ -42,13 +42,18 @@ def _migrate_additive() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Seed a brand-new database on first startup; never touch existing data on restart."""
+    """Seed a brand-new database on first startup; never touch existing data on
+    restart. Starts the background SLA scheduler ONLY when enabled via
+    CLAIMDESK_SCHEDULER (off by default — tests and the official checker run
+    with it disabled; see services/scheduler_service.py)."""
     db: Session = database.SessionLocal()
     try:
         seed_service.seed_if_empty(db)
     finally:
         db.close()
+    scheduler_service.start()
     yield
+    scheduler_service.stop()
 
 
 def create_app(db_url: str | None = None) -> FastAPI:
