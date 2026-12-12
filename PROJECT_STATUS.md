@@ -1,6 +1,6 @@
 # ClaimDesk — Project Status
 
-Updated: 12 Dec 2026 (Stage C complete, backend feature-complete for Level 1).
+Updated: 12 Dec 2026 (customer filing app complete; backend feature-complete for Level 1).
 
 ## What ClaimDesk is
 
@@ -42,12 +42,46 @@ Level 2 (automated triage).
   statuses, transition matrix — frontends never hard-code business rules
 - Clock changed to real current IST time (demo-realistic timestamps)
 
+### Stage D — customer filing app (`customer-app/`, React + Vite on :3000)
+- Landing page with two actions — **File a claim** (primary) and Track a claim
+  (placeholder until the tracking page is built)
+- Guided 6-step wizard in the customer's order: claim type first → policy
+  verification → incident → garage & estimate → documents → review → submit
+- Policy verification via `GET /api/policies/lookup`: policy + vehicle + IDV +
+  cover dates + zero-dep + NCB displayed automatically on success; friendly
+  400/404 handling; expired policies still viewable (activity is Level 2's job)
+- Registration normalization identical to the backend (uppercase, spaces
+  stripped, dashes kept); the normalized value is what gets filed, so filing
+  cannot fail after a successful lookup
+- Incident step: date (future dates blocked against IST "today"; policy dates
+  never checked client-side), description, the three neutral declaration
+  questions (never preselected), cause options (`collision`,
+  `mechanical_breakdown`, plus honest free-text `theft`/`flood` for types where
+  collision would be false — the contract defines cause as free text)
+- Garage step from `GET /api/garages` with cashless (network) vs reimbursement
+  (non-network) explanations that promise no zero-expense outcome; repair
+  estimates use customer-friendly part labels mapped to `/api/meta` part types;
+  estimates skippable (empty list — contract-allowed)
+- Theft: repair-estimate UI skipped entirely (`estimate: []`, nothing
+  fabricated); declarations still collected because the contract requires all
+  four keys for every claim (practice claim PC-5)
+- Document checklist rendered from `/api/meta` per claim type; submission
+  allowed with documents missing (B1: DOCS_PENDING + missing list returned)
+- Review screen shows every section with edit links, **explicitly lists the
+  required documents still missing, and reassures the customer they can submit
+  now and provide them later**
+- Submit guarded against double-firing while pending; success screen shows
+  claim ID (copyable), status, missing documents and next steps
+- Back navigation never loses input; whole wizard state survives a refresh
+  (sessionStorage); every business value (types, documents, part types) comes
+  from `GET /api/meta` — no duplicated business rules
+
 ## Architecture
 
 ```
-customer app (React:3000, later)  ─┐
-ops app (React:3001, later)       ─┼─> FastAPI backend (:8000) ─> SQLite (backend/claimdesk.db)
-check_practice.py (judges)        ─┘         │
+customer app (React:3000)          ─┐
+ops app (React:3001, later)         ┼─> FastAPI backend (:8000) ─> SQLite (backend/claimdesk.db)
+check_practice.py (judges)         ─┘         │
                                        routes -> services -> models (modular monolith)
                                        audit_events: append-only, written in the
                                        same transaction as every change
@@ -67,26 +101,46 @@ pip install -r requirements.txt
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000   # backend + API docs at /docs
 python -m pytest -q                                                   # 100 tests
 python check_practice.py http://localhost:8000                        # judges' practice check
+cd customer-app && npm install && npm run dev                         # customer app on http://localhost:3000
+node customer-app/scripts/verify.mjs                                  # customer-app end-to-end checks (backend must be up)
 ```
 
 ## Test results (latest run)
 
 ```
-100 passed, 0 failed  (25s)
+Backend:          100 passed, 0 failed  (25s)
+Customer app:     33/33 checks passed   (customer-app/scripts/verify.mjs)
+Production build: vite build clean (47 modules)
 ```
-Coverage includes: seeding/reset exactness, restart persistence, queue priority
-order (pinned clock), S3 48h boundary, search/filter/sort/paging, claim detail,
-status matrix (allowed + disallowed + automated-blocked), stale 409, rejection
-reason, document submission + auto-move to review, note privacy, estimate
-updates, terminal blocking, tracking privacy + ownership checks, and the
-end-to-end loop: customer files → appears in ops queue → ops updates →
-customer sees it in tracking.
+
+Backend coverage includes: seeding/reset exactness, restart persistence, queue
+priority order (pinned clock), S3 48h boundary, search/filter/sort/paging,
+claim detail, status matrix (allowed + disallowed + automated-blocked), stale
+409, rejection reason, document submission + auto-move to review, note
+privacy, estimate updates, terminal blocking, tracking privacy + ownership
+checks, and the end-to-end loop: customer files → appears in ops queue →
+ops updates → customer sees it in tracking.
+
+Customer-app verification (`node customer-app/scripts/verify.mjs`) files real
+claims through the same payload builder the wizard UI uses:
+- meta-driven data (claim types, per-type documents incl. theft = FIR +
+  BOTH_KEYS, part types), 11 garages with network flags
+- messy registration (`ka-03- lm-4321`) normalizes and looks up MP-1006;
+  wrong registration → 400, unknown policy → 404
+- complete accident claim → MANUAL_REVIEW, no missing docs
+- incomplete-doc claim with estimate skipped → DOCS_PENDING, missing exactly
+  DRIVING_LICENCE + REPAIR_ESTIMATE
+- theft claim without estimate → DOCS_PENDING, missing exactly
+  DRIVING_LICENCE + BOTH_KEYS (no repair estimate requested)
+- filing with wrong registration / unknown policy → friendly 422
+- IST "today" = 2026-12-12 (scenario date); future dates blocked, today allowed
+- database reset to the 13 seed claims afterwards
 
 ## Remaining frontend work (next sessions)
 
-1. Customer app (:3000): policy lookup → claim-type-first filing wizard (per
-   product direction; checklists from `/api/meta`) → tracking page (status
-   message, next steps, document submission, timeline) — mobile-first.
+1. Customer tracking page (:3000): status message, next steps, document
+   submission, timeline (all fields already served by
+   `GET /api/claims/{id}/track`).
 2. Ops app (:3001): queue with priority groups + filters → claim detail with
    status actions (disable disallowed transitions via `/api/meta`), notes,
    estimate editor, audit history.
@@ -110,3 +164,15 @@ customer sees it in tracking.
 - No real file uploads (document checklist by design)
 - `flags`/`estimated_payable_inr` are Level 2 fields: present, null/empty until then
 - SQLite single-writer: adequate for the buildathon scale
+- Customer app: tracking is a placeholder page; success screen only styles the
+  two provisional filing statuses (DOCS_PENDING / MANUAL_REVIEW)
+- Customer app: responsive layout is mobile-first CSS but was not visually
+  verified (CLI-only session); desktop design reviewed by the user in-browser
+- Contract limitation (theft): `POST /api/claims` requires `garage_id` for
+  every claim type, theft included (API.md body schema; practice claim PC-5
+  supplies G-10 for a theft), and the claim's `garage_id` column is NOT NULL.
+  The customer app therefore still asks theft customers to pick a service
+  location (explained as "where the vehicle/claim will be handled"), rather
+  than fabricating a value — repair estimates, by contrast, are genuinely
+  optional, so theft skips them (`estimate: []`). If the contract later makes
+  garage optional for theft, only `StepGarage.jsx` and `payload.js` change.

@@ -1,0 +1,13 @@
+# Dependencies & build output
+node_modules/
+dist/
+
+# Local environment files (Vite env vars, e.g. VITE_API_URL)
+.env
+.env.local
+.env.*.local
+
+# Editor / OS noise
+.vite/
+.DS_Store
+Thumbs.db

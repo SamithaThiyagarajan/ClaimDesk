@@ -39,5 +39,5 @@ desktop.ini
 /1-Problem-Statement.pdf
 /2-Rules-and-API-Contract.pdf
 /templates/
-# OpenCode session log export — preserved unedited on disk for submission (PS 6: AI session logs).
-data/session.json
+# OpenCode session log exports — preserved unedited on disk for submission (PS 6: AI session logs).
+data/session*.json
