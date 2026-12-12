@@ -14,6 +14,9 @@ import {
 
 const BASE = process.env.VERIFY_API_URL || 'http://localhost:8000';
 
+// The one friendly message the UI shows for both 404 and 403 on tracking.
+const NOT_FOUND_MESSAGE = 'We couldn\u2019t find a claim matching those details.';
+
 let failures = 0;
 function check(name, ok, extra = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? `  — ${extra}` : ''}`);
@@ -177,7 +180,137 @@ check('error message is human-readable', typeof d.body?.detail === 'string' && /
 const e = await POST('/api/claims', buildClaimPayload(wizardState({ policyNo: 'MP-9999' })));
 check('filing with unknown policy is rejected (422)', e.status === 422, e.body?.detail || '');
 
-// ---------- 8. Reset to seed state ----------
+// ---------- 8. Tracking ----------
+console.log('\n== Tracking: valid claim ==');
+const trackA = await GET(`/api/claims/${a.body.claim_id}/track?policy_no=MP-1006`);
+check('valid claim ID + policy returns 200', trackA.status === 200);
+check(
+  'status_message is a ready-to-display sentence from the backend',
+  typeof trackA.body?.status_message === 'string' && trackA.body.status_message.length > 10,
+  trackA.body?.status_message || ''
+);
+check(
+  'next_steps is a non-empty backend-provided list',
+  Array.isArray(trackA.body?.next_steps) && trackA.body.next_steps.length > 0
+);
+check(
+  'document checklist matches /api/meta for accident',
+  JSON.stringify(trackA.body?.documents?.required) === JSON.stringify(meta.body.required_documents.accident)
+);
+check(
+  'timeline shows exactly the real filing event (nothing invented)',
+  trackA.body?.timeline?.length === 1 &&
+    trackA.body.timeline[0].to_status === 'MANUAL_REVIEW' &&
+    /filed/i.test(trackA.body.timeline[0].text)
+);
+check(
+  'estimate total is the sum of submitted lines (12000)',
+  trackA.body?.estimate_total_inr === 12000
+);
+check('settled amount is null before approval', trackA.body?.settled_amount_inr === null);
+check(
+  'no internal fields leak (flags, approved amounts, reminders, rejection data)',
+  !['flags', 'approved_amount_inr', 'reminders_sent', 'missing_documents', 'declarations'].some(
+    (k) => k in trackA.body
+  )
+);
+
+console.log('\n== Tracking: errors are identical for the customer ==');
+const trackWrongId = await GET('/api/claims/CL-9999/track?policy_no=MP-1006');
+check('unknown claim ID returns 404', trackWrongId.status === 404);
+const trackWrongPolicy = await GET(`/api/claims/${a.body.claim_id}/track?policy_no=MP-1001`);
+check("someone else's policy number returns 403", trackWrongPolicy.status === 403);
+{
+  // The UI maps both codes to one friendly message (privacy in the browser).
+  // Assert that mapping really exists in the component source (the apostrophe
+  // is written as a \u2019 escape there, so check the distinctive tail).
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../src/components/TrackClaim.jsx', import.meta.url), 'utf8');
+  check(
+    'UI maps 404 and 403 to the same friendly message',
+    src.includes('find a claim matching those details') &&
+      src.includes('err.status === 404 || err.status === 403'),
+    NOT_FOUND_MESSAGE
+  );
+}
+
+console.log('\n== Tracking: note visibility (privacy at the API level) ==');
+const privateNote = await POST(`/api/claims/${a.body.claim_id}/notes`, {
+  text: 'INTERNAL-PRIVATE: estimate looks inflated, verify with garage.',
+  actor: 'ops',
+  visible_to_customer: false,
+});
+check('ops can add a private note', privateNote.status === 200);
+const sharedNote = await POST(`/api/claims/${a.body.claim_id}/notes`, {
+  text: 'SHARED: We have received your repair estimate and added it to your claim.',
+  actor: 'ops',
+  visible_to_customer: true,
+});
+check('ops can add a customer-shared note', sharedNote.status === 200);
+const trackNotes = await GET(`/api/claims/${a.body.claim_id}/track?policy_no=MP-1006`);
+const trackNotesJson = JSON.stringify(trackNotes.body);
+check(
+  'private note is ABSENT from the actual tracking response, not just hidden in UI',
+  !trackNotesJson.includes('INTERNAL-PRIVATE')
+);
+check(
+  'shared note appears in the customer timeline',
+  trackNotesJson.includes('SHARED: We have received your repair estimate')
+);
+check(
+  'timeline grew only by the shared note (2 events total)',
+  trackNotes.body?.timeline?.length === 2
+);
+
+console.log('\n== Tracking: document submission ==');
+const trackB = await GET(`/api/claims/${b.body.claim_id}/track?policy_no=MP-1010`);
+check('incomplete claim shows its missing documents', JSON.stringify(trackB.body?.documents?.missing) === JSON.stringify(['DRIVING_LICENCE', 'REPAIR_ESTIMATE']));
+const docsBad = await POST(`/api/claims/${b.body.claim_id}/documents`, {
+  documents: ['PASSPORT'],
+  actor: 'customer',
+  policy_no: 'MP-1010',
+});
+check('unknown document identifier is rejected (422)', docsBad.status === 422);
+const docsNoPolicy = await POST(`/api/claims/${b.body.claim_id}/documents`, {
+  documents: ['RC'],
+  actor: 'customer',
+});
+check('customer submission without policy_no is rejected (422)', docsNoPolicy.status === 422);
+const docsWrongPolicy = await POST(`/api/claims/${b.body.claim_id}/documents`, {
+  documents: ['RC'],
+  actor: 'customer',
+  policy_no: 'MP-1001',
+});
+check('customer submission with wrong policy_no is rejected (403)', docsWrongPolicy.status === 403);
+const docsOk = await POST(`/api/claims/${b.body.claim_id}/documents`, {
+  documents: ['DRIVING_LICENCE', 'REPAIR_ESTIMATE'],
+  actor: 'customer',
+  policy_no: 'MP-1010',
+});
+check('valid submission returns 200', docsOk.status === 200, JSON.stringify(docsOk.body));
+check('checklist complete -> provisional MANUAL_REVIEW', docsOk.body?.status === 'MANUAL_REVIEW');
+check('missing list is now empty', docsOk.body?.missing_documents.length === 0);
+const trackBAfter = await GET(`/api/claims/${b.body.claim_id}/track?policy_no=MP-1010`);
+check(
+  'refreshed tracking reflects the submission',
+  trackBAfter.body?.documents?.missing.length === 0 &&
+    trackBAfter.body?.documents?.submitted.includes('DRIVING_LICENCE') &&
+    trackBAfter.body?.status === 'MANUAL_REVIEW'
+);
+check(
+  'submission events are visible in the timeline',
+  trackBAfter.body?.timeline?.some((ev) => /document/i.test(ev.text))
+);
+
+console.log('\n== Tracking: theft claim ==');
+const trackC = await GET(`/api/claims/${c.body.claim_id}/track?policy_no=MP-1011`);
+check(
+  'theft checklist asks for FIR + BOTH_KEYS, not repair estimate',
+  JSON.stringify(trackC.body?.documents?.required) === JSON.stringify(meta.body.required_documents.theft)
+);
+check('theft with no estimate hides amounts (total 0)', trackC.body?.estimate_total_inr === 0);
+
+// ---------- 9. Reset to seed state ----------
 console.log('\n== Reset ==');
 const reset = await POST('/api/admin/reset', {});
 check(

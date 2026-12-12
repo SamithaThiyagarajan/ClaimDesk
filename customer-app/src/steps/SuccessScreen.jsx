@@ -19,7 +19,7 @@ const NEXT_STEPS = {
   ],
 };
 
-export default function SuccessScreen({ result, onHome, onAnother }) {
+export default function SuccessScreen({ result, onHome, onAnother, onTrack }) {
   const [copied, setCopied] = useState(false);
   const steps =
     NEXT_STEPS[result.status] || [
@@ -87,9 +87,14 @@ export default function SuccessScreen({ result, onHome, onAnother }) {
         </Notice>
 
         <div className="wizard__nav">
+          <button className="btn btn--primary" onClick={() => onTrack(result.claim_id)}>
+            Track this claim
+          </button>
           <button className="btn btn--secondary" onClick={onHome}>
             Back to home
           </button>
+        </div>
+        <div className="wizard__nav">
           <button className="btn btn--secondary" onClick={onAnother}>
             File another claim
           </button>

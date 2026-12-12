@@ -117,11 +117,22 @@ export const CAUSE_OPTIONS = {
   ],
 };
 
-// Provisional statuses a newly filed claim can get (Stage A). The tracking
-// page will carry the full per-status messages from the track API.
+// Display-only tones per status. All decision information (status message,
+// next steps) comes from the track API — these only pick a colour and a short
+// name, so Level 2 statuses are supported without duplicating business rules.
+// REJECT_RECOMMENDED is worded neutrally on purpose: the backend never tells
+// the customer about a rejection before a human confirms it (rules B4).
 export const STATUS_PILLS = {
   DOCS_PENDING: { label: 'Documents needed', tone: 'amber' },
   MANUAL_REVIEW: { label: 'In review', tone: 'blue' },
+  SENIOR_REVIEW: { label: 'Senior review', tone: 'blue' },
+  APPROVED: { label: 'Approved', tone: 'green' },
+  FAST_TRACK_APPROVED: { label: 'Approved · fast track', tone: 'green' },
+  REJECT_RECOMMENDED: { label: 'Final verification', tone: 'neutral' },
+  CUSTOMER_CONFIRMATION_PENDING: { label: 'Your confirmation needed', tone: 'amber' },
+  SETTLED: { label: 'Settled', tone: 'green' },
+  REJECTED: { label: 'Not approved', tone: 'red' },
+  AUTO_CLOSED: { label: 'Closed', tone: 'neutral' },
 };
 
 export function formatINR(amount) {
@@ -130,4 +141,15 @@ export function formatINR(amount) {
     currency: 'INR',
     maximumFractionDigits: 0,
   }).format(amount);
+}
+
+// "2026-12-08T10:00:00" -> "08 Dec 2026, 10:00". Timestamps are IST strings
+// without timezone suffix (API contract), so the parts are used as-is.
+export function formatTimestamp(ts) {
+  if (!ts) return '';
+  const [datePart, timePart] = String(ts).split('T');
+  const [y, m, d] = datePart.split('-');
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const month = months[Number(m) - 1] || m;
+  return timePart ? `${d} ${month} ${y}, ${timePart.slice(0, 5)}` : `${d} ${month} ${y}`;
 }

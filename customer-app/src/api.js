@@ -60,4 +60,13 @@ export const api = {
     ),
   fileClaim: (payload) =>
     request('/api/claims', { method: 'POST', body: JSON.stringify(payload) }),
+  trackClaim: (claimId, policyNo) =>
+    request(
+      `/api/claims/${encodeURIComponent(claimId.trim())}/track?policy_no=${encodeURIComponent(policyNo.trim())}`
+    ),
+  submitDocuments: (claimId, policyNo, documents) =>
+    request(`/api/claims/${encodeURIComponent(claimId.trim())}/documents`, {
+      method: 'POST',
+      body: JSON.stringify({ documents, actor: 'customer', policy_no: policyNo.trim() }),
+    }),
 };

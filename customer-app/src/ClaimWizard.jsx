@@ -26,7 +26,7 @@ function loadSavedState() {
   return blankWizardState();
 }
 
-export default function ClaimWizard({ onLeave }) {
+export default function ClaimWizard({ onLeave, onTrackClaim }) {
   const [state, setState] = useState(loadSavedState);
   const [meta, setMeta] = useState(null);
   const [garages, setGarages] = useState(null);
@@ -98,6 +98,7 @@ export default function ClaimWizard({ onLeave }) {
   }
 
   if (state.result) {
+    const { policyNo } = state;
     return (
       <SuccessScreen
         result={state.result}
@@ -108,6 +109,10 @@ export default function ClaimWizard({ onLeave }) {
         onAnother={() => {
           setState(blankWizardState());
           window.scrollTo(0, 0);
+        }}
+        onTrack={(claimId) => {
+          setState(blankWizardState());
+          onTrackClaim(claimId, policyNo);
         }}
       />
     );

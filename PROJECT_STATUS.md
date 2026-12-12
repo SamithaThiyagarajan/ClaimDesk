@@ -43,8 +43,7 @@ Level 2 (automated triage).
 - Clock changed to real current IST time (demo-realistic timestamps)
 
 ### Stage D — customer filing app (`customer-app/`, React + Vite on :3000)
-- Landing page with two actions — **File a claim** (primary) and Track a claim
-  (placeholder until the tracking page is built)
+- Landing page with two actions — **File a claim** (primary) and **Track a claim**
 - Guided 6-step wizard in the customer's order: claim type first → policy
   verification → incident → garage & estimate → documents → review → submit
 - Policy verification via `GET /api/policies/lookup`: policy + vehicle + IDV +
@@ -72,6 +71,28 @@ Level 2 (automated triage).
   now and provide them later**
 - Submit guarded against double-firing while pending; success screen shows
   claim ID (copyable), status, missing documents and next steps
+- **Track a claim** (`TrackClaim.jsx`): claim ID + policy number →
+  `GET /api/claims/{id}/track`; backend's `status_message` rendered as the
+  headline with its `next_steps` (all 10 statuses supported incl. Level 2 —
+  no business rules duplicated client-side)
+- Missing documents shown as a checklist; customers confirm document
+  identifiers via `POST /api/claims/{id}/documents` (customer + policy_no);
+  tracking is re-fetched after submission so status, checklist and timeline
+  update immediately
+- Timeline renders only backend-provided `timeline` events (customer-visible
+  audit events); empty state when there is no history — never invented
+- Financial figures shown only when the customer-safe API provides them:
+  repair estimate total when > 0, approved amount only after approval/settlement
+- 404 (unknown claim) and 403 (someone else's policy) both render the same
+  friendly message — "We couldn't find a claim matching those details." — so
+  the screen can't be used to probe claim IDs (API codes remain distinct)
+- CUSTOMER_CONFIRMATION_PENDING shows an explanatory notice instead of a
+  button: the backend has no customer confirmation endpoint, so no action is
+  offered that the API does not support
+- Terminal statuses (from `/api/meta` `terminal_statuses`) hide the document
+  submission UI with a contact-support note (the API would 409)
+- Filing success screen has a **Track this claim** button that opens tracking
+  with claim ID + policy number prefilled and the search auto-run
 - Back navigation never loses input; whole wizard state survives a refresh
   (sessionStorage); every business value (types, documents, part types) comes
   from `GET /api/meta` — no duplicated business rules
@@ -108,9 +129,9 @@ node customer-app/scripts/verify.mjs                                  # customer
 ## Test results (latest run)
 
 ```
-Backend:          100 passed, 0 failed  (25s)
-Customer app:     33/33 checks passed   (customer-app/scripts/verify.mjs)
-Production build: vite build clean (47 modules)
+Backend:          100 passed, 0 failed  (26s)
+Customer app:     53/53 checks passed   (customer-app/scripts/verify.mjs)
+Production build: vite build clean (48 modules)
 ```
 
 Backend coverage includes: seeding/reset exactness, restart persistence, queue
@@ -134,17 +155,23 @@ claims through the same payload builder the wizard UI uses:
   DRIVING_LICENCE + BOTH_KEYS (no repair estimate requested)
 - filing with wrong registration / unknown policy → friendly 422
 - IST "today" = 2026-12-12 (scenario date); future dates blocked, today allowed
+- **tracking**: valid lookup returns backend status_message/next_steps, meta-
+  matching checklist, exactly-one real timeline event, estimate total 12000,
+  settled amount null; unknown claim → 404 and wrong policy → 403 with the UI
+  mapping both to one friendly message (asserted in component source);
+  private ops note provably ABSENT from the tracking response while a
+  customer-shared note appears in the timeline; document submission rejects
+  unknown doc (422), missing policy_no (422), wrong policy (403), completes
+  the checklist → MANUAL_REVIEW and the refreshed tracking reflects it; theft
+  tracking asks FIR + BOTH_KEYS and hides zero amounts
 - database reset to the 13 seed claims afterwards
 
 ## Remaining frontend work (next sessions)
 
-1. Customer tracking page (:3000): status message, next steps, document
-   submission, timeline (all fields already served by
-   `GET /api/claims/{id}/track`).
-2. Ops app (:3001): queue with priority groups + filters → claim detail with
+1. Ops app (:3001): queue with priority groups + filters → claim detail with
    status actions (disable disallowed transitions via `/api/meta`), notes,
    estimate editor, audit history.
-3. README with architecture diagram; product note; decision-log entries.
+2. README with architecture diagram; product note; decision-log entries.
 
 ## Pending for Level 2 (not started, by design)
 
@@ -164,8 +191,13 @@ claims through the same payload builder the wizard UI uses:
 - No real file uploads (document checklist by design)
 - `flags`/`estimated_payable_inr` are Level 2 fields: present, null/empty until then
 - SQLite single-writer: adequate for the buildathon scale
-- Customer app: tracking is a placeholder page; success screen only styles the
-  two provisional filing statuses (DOCS_PENDING / MANUAL_REVIEW)
+- Customer app: CUSTOMER_CONFIRMATION_PENDING has no self-service action — the
+  backend exposes no customer confirmation endpoint, so the tracking page
+  shows an explanatory notice ("your claims team will contact you") instead
+  of a button that would call an API that does not exist. If a confirmation
+  endpoint is added (Level 2 R6), only `TrackClaim.jsx` changes.
+- Customer app: tracking does not persist across refreshes (fresh search by
+  design — the claim ID + policy number are the credentials)
 - Customer app: responsive layout is mobile-first CSS but was not visually
   verified (CLI-only session); desktop design reviewed by the user in-browser
 - Contract limitation (theft): `POST /api/claims` requires `garage_id` for

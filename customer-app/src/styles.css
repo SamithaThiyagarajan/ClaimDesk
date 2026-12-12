@@ -1106,6 +1106,176 @@ label:focus-visible {
   text-align: left;
 }
 
+/* ---- Tracking ---- */
+
+.track {
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.track__search {
+  padding: 26px 28px 24px;
+  margin-bottom: 20px;
+}
+
+.track__result {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.track__status {
+  padding: 22px 24px;
+}
+
+.track__status-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.track__claim-id {
+  display: block;
+  font-family: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Menlo, monospace;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--purple-dark);
+  letter-spacing: 0.03em;
+}
+
+.track__claim-meta {
+  display: block;
+  color: var(--muted);
+  font-size: 14px;
+  margin-top: 2px;
+}
+
+.track__message {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 6px 0 16px;
+}
+
+.track__subhead {
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 0 0 8px;
+}
+
+.track__steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+}
+
+.track__updated {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 14px 0 0;
+}
+
+.track__docs,
+.track__money,
+.track__timeline-card,
+.track__where-card {
+  padding: 20px 24px;
+}
+
+.track__doc-chips {
+  margin-bottom: 6px;
+}
+
+.track__docs-missing-title {
+  font-weight: 600;
+  margin: 14px 0 8px;
+}
+
+.doc-list--tight {
+  margin-bottom: 14px;
+}
+
+.track__docs-hint {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin: 10px 0 0;
+}
+
+.track__money-note {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin: 10px 0 0;
+}
+
+.review-row__value--strong {
+  font-weight: 700;
+  color: var(--green);
+}
+
+.track__empty {
+  color: var(--muted);
+  font-size: 14.5px;
+  margin: 0;
+}
+
+.timeline {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.timeline li {
+  position: relative;
+  padding: 0 0 18px 24px;
+  border-left: 2px solid var(--purple-line);
+  margin-left: 6px;
+}
+
+.timeline li:last-child {
+  border-left-color: transparent;
+  padding-bottom: 2px;
+}
+
+.timeline li::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--purple);
+  border: 2px solid var(--purple-soft);
+}
+
+.timeline__time {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.timeline__text {
+  font-size: 14.5px;
+}
+
+.track__where {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.track__nav {
+  margin-top: 22px;
+}
+
 /* ---- Placeholder (tracking) ---- */
 
 .placeholder {
@@ -1162,6 +1332,19 @@ label:focus-visible {
 @media (max-width: 640px) {
   .main {
     padding: 18px 14px 40px;
+  }
+
+  .track__where {
+    grid-template-columns: 1fr;
+  }
+
+  .track__status-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .track__message {
+    font-size: 18px;
   }
 
   .wizard__card {
