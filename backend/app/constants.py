@@ -81,3 +81,74 @@ STATUS_TRANSITIONS = {
 # rules B5/S3 put MANUAL_REVIEW / SENIOR_REVIEW in breach after 48 hours in
 # status. Reviews past this point are the ops queue's top priority group.
 REVIEW_SLA_HOURS = 48
+
+# ---- Level 2: deterministic triage engine (02-rules Parts A & B) ----
+# Every constant below is quoted from the rules; nothing is tuned to make the
+# practice claims pass. The engine lives in backend/app/engine/ and is a pure
+# function; this module only holds its vocabulary and thresholds.
+
+# M-3: compulsory deductible on every claim.
+DEDUCTIBLE_INR = 1000
+
+# M-4: depreciation by part type. "total" has no M-4 row (it exists only as
+# the theft estimate line in the supplied data); the engine gives it 0% on
+# the non-theft path because the rules define no depreciation for it.
+PART_DEPRECIATION_PERCENT = {
+    "plastic": 50,
+    "rubber": 50,
+    "fibreglass": 30,
+    "glass": 0,
+    "paint": 25,
+    "labour": 0,
+    "total": 0,
+}
+
+# M-4 metal depreciation by car age in FULL months (month counts as complete
+# only when the day of the month has been reached). Upper bound exclusive.
+METAL_DEPRECIATION_TABLE = (
+    (6, 0),
+    (12, 5),
+    (24, 10),
+    (36, 15),
+    (48, 25),
+    (60, 35),
+)
+METAL_DEPRECIATION_MAX = 40  # more than 60 months
+
+# M-5: zero-dep covers the first 2 approved claims per policy year.
+ZERO_DEP_CLAIM_LIMIT = 2
+
+# B2 thresholds.
+EARLY_CLAIM_DAYS = 15          # incident < 15 days after policy start
+LATE_INTIMATION_DAYS = 7       # reported_at date > 7 days after incident
+DUPLICATE_WINDOW_DAYS = 3      # another claim's incident date within 3 days
+TOTAL_LOSS_RATIO = "0.75"      # gross estimate > 75% of IDV (Decimal string)
+HIGH_VALUE_INR = 100000        # estimated payout > ₹1,00,000
+
+# B3/R7: fast-track payout ceiling.
+FAST_TRACK_MAX_INR = 25000
+
+# Statuses the engine itself can produce; re-evaluation may only move a claim
+# that currently sits in one of these (human decisions and terminal states
+# are never overwritten by the engine).
+ENGINE_OWNED_STATUSES = (
+    "DOCS_PENDING",
+    "MANUAL_REVIEW",
+    "SENIOR_REVIEW",
+    "REJECT_RECOMMENDED",
+    "CUSTOMER_CONFIRMATION_PENDING",
+    "FAST_TRACK_APPROVED",
+)
+
+# Canonical flag order in API responses (checker sorts; this is for humans).
+FLAG_ORDER = (
+    "POLICY_INACTIVE",
+    "EARLY_CLAIM",
+    "LATE_INTIMATION",
+    "DUPLICATE_SUSPECTED",
+    "TOTAL_LOSS_CANDIDATE",
+    "HIGH_VALUE",
+    "ZERO_DEP_EXHAUSTED",
+    "EXCLUSION",
+    "NCB_ADVISORY",
+)

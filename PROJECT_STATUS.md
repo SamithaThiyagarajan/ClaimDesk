@@ -1,6 +1,7 @@
 # ClaimDesk — Project Status
 
-Updated: 12 Dec 2026 (customer filing app complete; backend feature-complete for Level 1).
+Updated: 12 Dec 2026 (Level 2 deterministic triage engine integrated end-to-end;
+uncommitted, awaiting review).
 
 ## What ClaimDesk is
 
@@ -28,12 +29,14 @@ Level 2 (automated triage).
   S3 threshold) → other review decisions → settlement tasks →
   customer-dependent → terminal; longest-waiting first within each group
 - Claim detail: full claim + policy + vehicle + garage + declarations +
-  documents + estimate + flags + complete audit history
+  documents + estimate + flags + complete audit history + the engine's
+  triage decision (Level 2)
 - Controlled status transitions (matrix in `backend/app/constants.py`), optimistic
   locking via `expected_status` (409 on stale), mandatory rejection reason,
   automated statuses not manually assignable, terminal states fully blocked
 - Document checklist submission (customer requests verified against the claim's
-  policy); completing the checklist moves DOCS_PENDING → MANUAL_REVIEW (provisional)
+  policy); completing the checklist re-runs the triage engine (Level 2 —
+  see below; Level 1 moved DOCS_PENDING → MANUAL_REVIEW provisionally)
 - Ops notes (private by default, explicit customer sharing) and estimate replacement
 - Customer tracking `GET /api/claims/{id}/track?policy_no=`: ownership check,
   customer-safe fields only, per-status plain-language messages and next steps,
@@ -112,7 +115,8 @@ Level 2 (automated triage).
 - **Claim detail** (opens from any row; queue stays mounted so filters and
   page survive going back): policy + vehicle, incident + declarations,
   garage (network/reimbursement), submitted vs missing documents, estimate
-  breakdown, risk flags (empty until Level 2 — displayed only when present),
+  breakdown, triage decision card (matched rule, reason, per-line
+  depreciation breakdown), risk flags, notification outbox,
   estimated payable / approved amount shown only when the backend has
   calculated them, full audit history with actor + event type +
   "Internal only" / "Visible to customer" badges
@@ -131,6 +135,70 @@ Level 2 (automated triage).
 - Root `start-all.cmd` / `start-all.ps1` start backend + both frontends in
   three windows; root `README.md` documents the 3-command startup
 
+### Level 2 — deterministic triage engine (uncommitted, this change set)
+
+**Pure engine** (`backend/app/engine/engine.py`): `evaluate_claim(*, claim,
+policy, garage_network, other_claims, now=None)` → `EngineDecision` (status,
+rule id, reason, flags, missing documents, estimated payable, NCB at stake,
+notification template names, full financial breakdown). No database, no clock
+call, no persistence inside evaluation; `Decimal` money; single
+`ROUND_HALF_UP` at the final payout. Verified standalone before integration:
+7/7 practice claims match `practice_expected.json` and all 6 seed approved
+amounts are reproduced exactly from claim + policy data.
+
+**Rules implemented** (organizer PDFs authoritative):
+- R1 policy inactive → REJECT_RECOMMENDED (POLICY_INACTIVE, payout 0)
+- R2 exclusions (no licence / alcohol / commercial use / mechanical-electrical
+  breakdown / wear and tear, cause-normalized) → REJECT_RECOMMENDED (EXCLUSION, payout 0)
+- R3 missing documents → DOCS_PENDING (provisional payout still calculated)
+- R4 theft | TOTAL_LOSS (>75% IDV, non-theft) | HIGH_VALUE (payout > ₹100000) → SENIOR_REVIEW
+- R5 EARLY_CLAIM (<15d from policy start) | LATE_INTIMATION (reported >7d
+  after incident) | DUPLICATE_SUSPECTED (±3d, excluding rejected/auto-closed
+  siblings) → MANUAL_REVIEW
+- R6 payout < NCB at stake (NCB% × premium) → CUSTOMER_CONFIRMATION_PENDING + NCB_ADVISORY
+- R7 payout ≤ ₹25000 AND network garage → FAST_TRACK_APPROVED (+APPROVED notification)
+- R8 everything else → MANUAL_REVIEW
+First match wins. Payout: per-line depreciation (metal by full months since
+first registration, bands 0/5/10/15/25/35/40%; plastic 50, rubber 50,
+fibreglass 30, glass 0, paint 25, labour 0), zero-dep addon suppresses
+depreciation until 2 approved claims exist in the policy year
+(ZERO_DEP_EXHAUSTED), minus ₹1000 deductible, capped at IDV, floor 0; theft
+pays IDV − deductible with no depreciation.
+
+**Integration** (`services/evaluation_service.py` — the only DB↔engine bridge):
+- `create_claim` runs triage in the same transaction as the claim insert;
+  the filing response carries the engine's status/flags/payout/missing docs
+  and the queued B4 notification templates.
+- Re-evaluation triggers: document checklist completion (`workflow_service`)
+  and estimate replacement. Only automation-owned statuses may move
+  (DOCS_PENDING, FAST_TRACK_APPROVED, CUSTOMER_CONFIRMATION_PENDING);
+  human-held review states (MANUAL_REVIEW, SENIOR_REVIEW,
+  REJECT_RECOMMENDED) get fresh financials/flags but never move;
+  APPROVED/terminal claims are never re-evaluated.
+- Persisted per evaluation: claim fields (`matched_rule_id`,
+  `decision_reason`, `decision_breakdown` — additive columns via a startup
+  `_migrate_additive()` migration, existing DBs keep all data), an
+  ops-only TRIAGE audit event (full explainable decision), and B4 outbox
+  rows (ACK on every new claim; DOCS_MISSING / APPROVED / NCB_ADVISORY on
+  the corresponding outcomes; **nothing automatic for
+  REJECT_RECOMMENDED** — a human confirms rejections).
+- Customer safety: `GET /api/claims/{id}/track` never exposes flags, rule
+  id, reason or breakdown; the payout figure appears only where the rules
+  tell the customer the amount (fast-track approval, NCB advisory);
+  DOCS_PENDING provisional payouts stay private.
+
+**UIs**: ops detail shows a Triage decision card (rule pill, reason,
+per-line depreciation breakdown, deductible, vehicle age, NCB stake,
+payable) and the notification outbox; customer filing success screen shows
+fast-track/NCB payouts with careful wording and neutral
+REJECT_RECOMMENDED copy; tracking shows the engine payout + NCB at stake
+where the backend exposes them.
+
+**Not done yet (next pass)**: SLA job S1–S3 + `POST /api/admin/run-sla`
+(contract required; scheduling deferred by user); seed claims stay
+unevaluated by design (flags/rule fields null) — evaluation runs on new
+claims and re-evaluation triggers only.
+
 ## Architecture
 
 ```
@@ -138,13 +206,16 @@ customer app (React:3000)          ─┐
 ops app (React:3001)                ┼─> FastAPI backend (:8000) ─> SQLite (backend/claimdesk.db)
 check_practice.py (judges)         ─┘         │
                                        routes -> services -> models (modular monolith)
+                                       backend/app/engine/: PURE rules engine
+                                       (no DB, no clock, no persistence) —
                                        audit_events: append-only, written in the
                                        same transaction as every change
 ```
 
 - Backend package: `backend/app/` — `config.py`, `clock.py`, `constants.py`
   (every business enum + transition matrix + SLA threshold, each with its
-  source citation), `database.py`, `models/`, `schemas/`, `services/`, `routes/`.
+  source citation), `database.py`, `models/`, `schemas/`, `services/`,
+  `routes/`, and `engine/` (pure deterministic triage).
 - API contract for frontends: **`API.md`** (use this when building the UIs).
 - Judge contract unchanged: `POST /api/claims` returns exactly
   `{claim_id, status, flags, estimated_payable_inr, missing_documents, notifications}`.
@@ -171,7 +242,7 @@ or individually:
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000   # backend + API docs at /docs
 npm run dev --prefix customer-app                                     # customer app on http://localhost:3000
 npm run dev --prefix ops-app                                          # ops app on http://localhost:3001
-python -m pytest -q                                                   # 100 tests
+python -m pytest -q                                                   # 136 tests
 python check_practice.py http://localhost:8000                        # judges' practice check
 node customer-app/scripts/verify.mjs                                  # customer-app end-to-end checks
 node ops-app/scripts/verify-ops.mjs                                   # ops-app end-to-end checks
@@ -180,11 +251,23 @@ node ops-app/scripts/verify-ops.mjs                                   # ops-app 
 ## Test results (latest run)
 
 ```
-Backend:          100 passed, 0 failed  (29s)
-Customer app:     53/53 checks passed   (customer-app/scripts/verify.mjs)
-Ops app:          40/40 checks passed   (ops-app/scripts/verify-ops.mjs)
+Backend:          136 passed, 0 failed  (28s)  — incl. 27 pure-engine rule/boundary tests
+Practice checker: 7/7 claims match (isolated DB)
+Customer app:     ALL CHECKS PASSED     (customer-app/scripts/verify.mjs)
+Ops app:          ALL CHECKS PASSED     (ops-app/scripts/verify-ops.mjs)
 Production build: vite build clean (both frontends)
 ```
+
+Backend coverage now also includes: every engine rule R1–R8, precedence
+(first match wins across rule combinations), exact threshold boundaries
+(EARLY 15d, LATE 7d, DUPLICATE ±3d, TOTAL_LOSS 75%, HIGH_VALUE ₹100000,
+fast-track ₹25000, NCB payout<stake strict), vehicle-age month counting,
+the full metal depreciation band edges, zero-dep exhaustion after exactly 2
+approved in-year claims, per-line vs final rounding, IDV cap / negative
+floor, B1 missing-document sets per claim type, B4 notification sets per
+outcome, the re-evaluation policy (status moves vs refresh-only vs frozen
+human decisions), outbox persistence, and seed approved amounts reproduced
+from the database (no hard-coded expectations).
 
 Backend coverage includes: seeding/reset exactness, restart persistence, queue
 priority order (pinned clock), S3 48h boundary, search/filter/sort/paging,
@@ -200,9 +283,10 @@ claims through the same payload builder the wizard UI uses:
   BOTH_KEYS, part types), 11 garages with network flags
 - messy registration (`ka-03- lm-4321`) normalizes and looks up MP-1006;
   wrong registration → 400, unknown policy → 404
-- complete accident claim → MANUAL_REVIEW, no missing docs
+- complete accident claim → FAST_TRACK_APPROVED via engine rule R7 (payout
+  6750 shown in the filing response and on tracking)
 - incomplete-doc claim with estimate skipped → DOCS_PENDING, missing exactly
-  DRIVING_LICENCE + REPAIR_ESTIMATE
+  DRIVING_LICENCE + REPAIR_ESTIMATE, provisional payout kept private
 - theft claim without estimate → DOCS_PENDING, missing exactly
   DRIVING_LICENCE + BOTH_KEYS (no repair estimate requested)
 - filing with wrong registration / unknown policy → friendly 422
@@ -213,14 +297,18 @@ claims through the same payload builder the wizard UI uses:
   mapping both to one friendly message (asserted in component source);
   private ops note provably ABSENT from the tracking response while a
   customer-shared note appears in the timeline; document submission rejects
-  unknown doc (422), missing policy_no (422), wrong policy (403), completes
-  the checklist → MANUAL_REVIEW and the refreshed tracking reflects it; theft
-  tracking asks FIR + BOTH_KEYS and hides zero amounts
+  unknown doc (422), missing policy_no (422), wrong policy (403); completing
+  the checklist re-triages to CUSTOMER_CONFIRMATION_PENDING (engine rule R6:
+  zero payout < NCB at stake) and the refreshed tracking shows both NCB
+  advisory figures; theft tracking asks FIR + BOTH_KEYS and hides zero amounts
 - **ops workflow** (files claims via the customer app's own payload builder,
   then drives them through the ops API): newly filed claims appear in the
   queue (search, filters, sorts verified; default order = backend attention
-  order); detail shows policy/vehicle/declarations/estimate/audit with
-  Level 2 fields present but not invented; DOCS_PENDING → MANUAL_REVIEW with
+  order); detail shows policy/vehicle/declarations/estimate/audit plus the
+  persisted engine decision (rule, breakdown, outbox); estimate replacement
+  re-triages FAST_TRACK_APPROVED → SENIOR_REVIEW (rule R4, total-loss flags);
+  document completion re-triages DOCS_PENDING → FAST_TRACK_APPROVED (R7);
+  DOCS_PENDING → MANUAL_REVIEW with
   `expected_status` succeeds; stale `expected_status` → 409; automated
   status as target → 422; rejection without reason → 422, with reason →
   REJECTED; terminal claim blocks status + notes + estimate with 409;
@@ -236,23 +324,21 @@ claims through the same payload builder the wizard UI uses:
 1. README with architecture diagram — done (root README.md); product note and
    decision-log entries remain for submission.
 
-## Pending for Level 2 (not started, by design)
+## Pending for Level 3 (not started, by design)
 
-- Triage engine (rules R1–R8, first match wins) replacing provisional statuses
-- Payout estimate (M-2/M-4/M-5 depreciation, zero-dep 2-claim limit, deductible, IDV cap)
-- Flags B2 (EARLY_CLAIM, LATE_INTIMATION, DUPLICATE_SUSPECTED, TOTAL_LOSS_CANDIDATE,
-  HIGH_VALUE, ZERO_DEP_EXHAUSTED, NCB_ADVISORY)
-- Notifications outbox writes (B4) — table exists, nothing writes it yet
-- SLA job S1–S3 + `POST /api/admin/run-sla` endpoint (S3's 48h threshold is
-  already used by the queue priority)
-- Customer NCB confirmation flow (R6)
-- Automated re-evaluation replacing the provisional document-completion rule
+- SLA job S1–S3 + `POST /api/admin/run-sla` (S1 reminder, S2 auto-close,
+  S3 breach to ops lead) — contract defined in API.md; the only remaining
+  Level 2 item, deferred by user to the next pass
+- Anything beyond the Level 2 scope (no external AI calls per instructions)
 
 ## Known limitations
 
 - No authentication (actor is self-declared; fine for the demo, note in viva)
 - No real file uploads (document checklist by design)
-- `flags`/`estimated_payable_inr` are Level 2 fields: present, null/empty until then
+- Seed claims keep their recorded outcomes exactly as supplied (flags/rule
+  fields null — the engine never rewrites history); new claims and
+  re-evaluation triggers get full Level 2 decisions
+- `POST /api/admin/run-sla` not implemented yet (next pass; see Pending)
 - SQLite single-writer: adequate for the buildathon scale
 - Ops app: no explicit SLA/overdue indicator exists in the queue API, so the
   queue displays time-in-status (from `hours_in_status`) and preserves the

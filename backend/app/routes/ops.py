@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
-from backend.app.models import AuditEvent, Garage, Policy
+from backend.app.models import AuditEvent, Garage, Notification, Policy
 from backend.app.schemas.ops import (
     ClaimDetailOut,
     DocumentSubmitIn,
@@ -60,6 +60,12 @@ def claim_detail(claim_id: str, db: Session = Depends(get_db)):
         .order_by(AuditEvent.timestamp, AuditEvent.id)
         .all()
     )
+    notifications = (
+        db.query(Notification)
+        .filter(Notification.claim_id == claim.claim_id)
+        .order_by(Notification.created_at, Notification.id)
+        .all()
+    )
     return ClaimDetailOut(
         claim_id=claim.claim_id,
         claim_type=claim.claim_type,
@@ -74,6 +80,9 @@ def claim_detail(claim_id: str, db: Session = Depends(get_db)):
         flags=claim.flags or [],
         estimated_payable_inr=claim.estimated_payable_inr,
         approved_amount_inr=claim.approved_amount_inr,
+        matched_rule_id=claim.matched_rule_id,
+        decision_reason=claim.decision_reason,
+        decision_breakdown=claim.decision_breakdown,
         reminders_sent=claim.reminders_sent,
         last_reminder_at=claim.last_reminder_at,
         policy={
@@ -114,6 +123,15 @@ def claim_detail(claim_id: str, db: Session = Depends(get_db)):
                 "visible_to_customer": event.visible_to_customer,
             }
             for event in history
+        ],
+        notifications=[
+            {
+                "template": n.template,
+                "recipient": n.recipient,
+                "created_at": n.created_at,
+                "payload": n.payload,
+            }
+            for n in notifications
         ],
     )
 
@@ -175,6 +193,7 @@ def update_estimate(claim_id: str, payload: EstimateUpdateIn, db: Session = Depe
     claim = workflow_service.update_estimate(db, claim, payload)
     return EstimateOut(
         claim_id=claim.claim_id,
+        status=claim.status,
         estimate=[
             {"position": line.position, "item": line.item, "part_type": line.part_type, "amount_inr": line.amount_inr}
             for line in claim.lines

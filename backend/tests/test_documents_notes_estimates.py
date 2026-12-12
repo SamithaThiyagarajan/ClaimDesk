@@ -10,7 +10,9 @@ def get_claim(db, claim_id):
 
 
 def test_document_submission_completes_checklist_and_moves_status(client, db):
-    # CL-0111: DOCS_PENDING, has RC+PHOTOS, missing DRIVING_LICENCE + REPAIR_ESTIMATE
+    # CL-0111: DOCS_PENDING, has RC+PHOTOS, missing DRIVING_LICENCE + REPAIR_ESTIMATE.
+    # Level 2: reported 18 days after the incident -> LATE_INTIMATION, so once the
+    # checklist completes the engine moves it to MANUAL_REVIEW (rule R5).
     before = get_claim(db, "CL-0111").status_updated_at
 
     r = client.post("/api/claims/CL-0111/documents", json={
@@ -27,19 +29,25 @@ def test_document_submission_completes_checklist_and_moves_status(client, db):
     })
     assert r.status_code == 200
     body = r.json()
-    assert body["status"] == "MANUAL_REVIEW"  # checklist complete -> review
+    assert body["status"] == "MANUAL_REVIEW"  # engine: R5 (late intimation) -> review
     assert body["missing_documents"] == []
 
     claim = get_claim(db, "CL-0111")
     assert claim.status_updated_at > before  # status changed, SLA clock moved
+    assert claim.matched_rule_id == "R5"
+    assert claim.flags == ["LATE_INTIMATION"]
+    assert claim.estimated_payable_inr is not None  # engine priced the repair
     events = db.query(AuditEvent).filter(AuditEvent.claim_id == "CL-0111").order_by(AuditEvent.id).all()
     assert [e.event_type for e in events] == [
         "DOCUMENTS_SUBMITTED",       # first submission (one doc short)
         "DOCUMENTS_SUBMITTED",       # second submission (checklist completed)
-        "STATUS_CHANGED",            # DOCS_PENDING -> MANUAL_REVIEW, same transaction
+        "STATUS_CHANGED",            # engine re-evaluation moved the status
+        "TRIAGE",                    # internal decision record (ops-only)
     ]
     assert events[2].from_status == "DOCS_PENDING" and events[2].to_status == "MANUAL_REVIEW"
-    assert events[2].actor == "system"
+    assert events[2].actor == "engine"
+    assert "from DOCS_PENDING to MANUAL_REVIEW" in events[2].text  # correct wording
+    assert events[3].visible_to_customer is False  # never on the customer timeline
 
 
 def test_document_submission_wrong_policy_403(client):

@@ -72,6 +72,14 @@ class HistoryEventOut(BaseModel):
     visible_to_customer: bool
 
 
+class NotificationOut(BaseModel):
+    """One outbox entry (rules B4: recorded, not really sent)."""
+    template: str
+    recipient: str
+    created_at: datetime
+    payload: Optional[dict] = None
+
+
 class ClaimDetailOut(BaseModel):
     claim_id: str
     claim_type: str
@@ -86,6 +94,9 @@ class ClaimDetailOut(BaseModel):
     flags: list[str]
     estimated_payable_inr: Optional[int] = None
     approved_amount_inr: Optional[int] = None
+    matched_rule_id: Optional[str] = None
+    decision_reason: Optional[str] = None
+    decision_breakdown: Optional[dict] = None
     reminders_sent: int
     last_reminder_at: Optional[datetime] = None
     policy: PolicyBriefOut
@@ -93,6 +104,7 @@ class ClaimDetailOut(BaseModel):
     estimate: list[EstimateLineOut]
     estimate_total_inr: int
     history: list[HistoryEventOut]
+    notifications: list[NotificationOut] = []
 
 
 # ---- Workflow mutation inputs ----
@@ -144,5 +156,6 @@ class NoteOut(BaseModel):
 
 class EstimateOut(BaseModel):
     claim_id: str
+    status: str                                  # post-re-evaluation status (estimate changes re-triage)
     estimate: list[EstimateLineOut]
     estimate_total_inr: int

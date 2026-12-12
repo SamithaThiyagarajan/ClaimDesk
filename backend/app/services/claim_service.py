@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from backend.app import clock, constants
 from backend.app.models import AuditEvent, Claim, EstimateLine, Garage, Policy
 from backend.app.schemas.claim import ClaimCreate
+from backend.app.services import evaluation_service
 from backend.app.services.policy_service import find_policy, verify_registration
 
 _CLAIM_ID_RE = re.compile(r"^CL-(\d+)$")
@@ -104,8 +105,13 @@ def generate_claim_id(db: Session) -> str:
     return f"CL-{candidate:04d}"
 
 
-def create_claim(db: Session, payload: ClaimCreate) -> Claim:
-    """Validate and persist a new claim; claim + lines + audit event commit atomically."""
+def create_claim(db: Session, payload: ClaimCreate) -> tuple[Claim, list[str]]:
+    """Validate and persist a new claim, then run Level 2 triage.
+
+    Everything (claim + estimate lines + evaluation fields + audit events +
+    notification outbox rows) commits atomically. Returns the claim and the
+    queued notification template names for the filing response.
+    """
     claim_type = validate_claim_type(payload.claim_type)
     documents = validate_documents(payload.documents_submitted)
     validate_estimate(payload.estimate)
@@ -148,7 +154,6 @@ def create_claim(db: Session, payload: ClaimCreate) -> Claim:
         claim_id = generate_claim_id(db)
 
     missing = missing_documents_for(claim_type, documents)
-    status = constants.STATUS_DOCS_PENDING if missing else constants.STATUS_MANUAL_REVIEW
     now = clock.now()
 
     claim = Claim(
@@ -161,13 +166,13 @@ def create_claim(db: Session, payload: ClaimCreate) -> Claim:
         description=payload.description.strip(),
         declarations=payload.declarations.model_dump(),
         documents_submitted=documents,
-        status=status,
+        # placeholder until the triage engine runs below (same transaction)
+        status=constants.STATUS_MANUAL_REVIEW,
         status_updated_at=now,
         reminders_sent=0,
         last_reminder_at=None,
         approved_amount_inr=None,
-        estimated_payable_inr=None,  # Level 2 computes the payout
-        flags=[],                    # Level 2 fills flags
+        flags=[],
         missing_documents=missing,
     )
     for position, line in enumerate(payload.estimate):
@@ -178,23 +183,33 @@ def create_claim(db: Session, payload: ClaimCreate) -> Claim:
             amount_inr=line.amount_inr,
         ))
 
+    # Customer-visible filing event FIRST (audit order matters: the claim's
+    # story begins with the customer, the internal triage record follows).
+    # Its to_status is finalised after the engine runs, below.
     doc_note = (
-        f"Missing documents: {', '.join(missing)}."
-        if missing
+        f"Missing documents: {', '.join(claim.missing_documents)}."
+        if claim.missing_documents
         else "All required documents received."
     )
-    db.add(AuditEvent(
+    created_event = AuditEvent(
         claim_id=claim_id,
         timestamp=now,
         actor="customer",
         event_type="CLAIM_CREATED",
         from_status=None,
-        to_status=status,
+        to_status=claim.status,
         text=f"Claim filed as '{claim_type}' with {len(payload.estimate)} estimate line(s). {doc_note}",
         visible_to_customer=True,
-    ))
+    )
+    db.add(created_event)
 
+    # Level 2 triage: pure engine decides status/flags/payout; the evaluation
+    # service persists them with an internal TRIAGE audit event and the B4
+    # notification outbox rows. No commit inside — one commit below.
     db.add(claim)
+    notifications = evaluation_service.evaluate_new_claim(db, claim)
+    created_event.to_status = claim.status  # engine outcome, not the placeholder
+
     db.commit()
     db.refresh(claim)
-    return claim
+    return claim, notifications

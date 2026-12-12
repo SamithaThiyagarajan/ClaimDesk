@@ -433,7 +433,7 @@ export default function ClaimDetail({ claimId, meta, onBack }) {
                 claim.estimated_payable_inr != null ? (
                   formatINR(claim.estimated_payable_inr)
                 ) : (
-                  <span className="muted">Not calculated yet (triage engine, Level 2)</span>
+                  <span className="muted">Not calculated yet</span>
                 )
               }
             />
@@ -450,10 +450,102 @@ export default function ClaimDetail({ claimId, meta, onBack }) {
           </div>
         </Card>
 
+        <Card
+          title="Triage decision"
+          aside={claim.matched_rule_id ? <span className="pill pill--blue">{claim.matched_rule_id}</span> : null}
+        >
+          {claim.matched_rule_id ? (
+            <>
+              <p className="detail__decision-reason">{claim.decision_reason}</p>
+              {claim.decision_breakdown && (
+                <>
+                  {claim.decision_breakdown.lines?.length > 0 && (
+                    <>
+                      {claim.decision_breakdown.lines.map((line, i) => (
+                        <Row
+                          key={i}
+                          label={`${line.item} · ${PART_TYPE_LABELS[line.part_type] || line.part_type}`}
+                          value={
+                            line.depreciation_percent > 0
+                              ? `${formatINR(line.amount_inr)} − ${line.depreciation_percent}% dep → ${formatINR(line.after_depreciation_inr)}`
+                              : formatINR(line.after_depreciation_inr)
+                          }
+                        />
+                      ))}
+                      <Row
+                        label="Total after depreciation"
+                        value={formatINR(claim.decision_breakdown.total_after_depreciation_inr)}
+                      />
+                    </>
+                  )}
+                  {claim.decision_breakdown.basis?.startsWith('theft') && (
+                    <Row label="Basis" value={`IDV ${formatINR(claim.decision_breakdown.idv_inr)} (theft, M-2)`} />
+                  )}
+                  <Row label="Deductible (M-3)" value={`− ${formatINR(claim.decision_breakdown.deductible_inr)}`} />
+                  {claim.decision_breakdown.zero_dep_applied && (
+                    <Row label="Zero-dep addon" value="Applied — no depreciation (M-5)" />
+                  )}
+                  {claim.decision_breakdown.car_age_months != null &&
+                    !claim.decision_breakdown.basis?.startsWith('theft') && (
+                      <Row
+                        label="Vehicle age at incident"
+                        value={`${claim.decision_breakdown.car_age_months} full month(s)`}
+                      />
+                    )}
+                  {claim.decision_breakdown.ncb_at_stake_inr > 0 && (
+                    <Row label="NCB at stake (M-9)" value={formatINR(claim.decision_breakdown.ncb_at_stake_inr)} />
+                  )}
+                  <Row
+                    label="Estimated payable"
+                    value={<strong>{formatINR(claim.estimated_payable_inr)}</strong>}
+                  />
+                </>
+              )}
+            </>
+          ) : (
+            <p className="muted">
+              Not evaluated by the triage engine (seed claim — its recorded
+              outcome is preserved exactly as supplied).
+            </p>
+          )}
+        </Card>
+
+        <Card
+          title="Notifications outbox"
+          aside={<span className="muted">{claim.notifications.length} queued</span>}
+        >
+          {claim.notifications.length === 0 ? (
+            <p className="muted">
+              No notifications queued (a recommended rejection waits for human
+              confirmation before the customer is told — rule B4).
+            </p>
+          ) : (
+            <ul className="detail__outbox">
+              {claim.notifications.map((n, i) => (
+                <li key={i}>
+                  <span className="badge badge--shared">{n.template}</span>
+                  <span className="muted">
+                    {' '}to {n.recipient} · {formatTimestamp(n.created_at)}
+                    {n.payload?.estimated_payable_inr != null &&
+                      ` · ₹${n.payload.estimated_payable_inr.toLocaleString('en-IN')}`}
+                    {n.payload?.ncb_at_stake_inr != null &&
+                      ` · NCB ₹${n.payload.ncb_at_stake_inr.toLocaleString('en-IN')}`}
+                    {n.payload?.missing_documents?.length > 0 &&
+                      ` · ${n.payload.missing_documents.join(', ')}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted detail__flags-note">
+            Outbox records only (B4) — nothing is really sent; rejections are never automated.
+          </p>
+        </Card>
+
         <Card title="Risk flags">
           <FlagList flags={claim.flags} emptyText="No flags set." />
           <p className="muted detail__flags-note">
-            Flags are computed by the triage engine (Level 2) when it runs.
+            Flags are computed by the triage engine on filing and re-evaluation.
           </p>
         </Card>
 

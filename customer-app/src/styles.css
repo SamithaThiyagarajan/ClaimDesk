@@ -1094,6 +1094,18 @@ label:focus-visible {
   margin: 0;
 }
 
+/* Level 2: engine-calculated payout on the success screen */
+.success__payout {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.success__payout-note {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin: 0;
+}
+
 .success__steps {
   margin: 0;
   padding-left: 20px;
@@ -1212,6 +1224,13 @@ label:focus-visible {
   color: var(--muted);
   font-size: 13.5px;
   margin: 10px 0 0;
+}
+
+/* Level 2: NCB context next to the engine payout */
+.track__payout-context {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 13px;
 }
 
 .review-row__value--strong {

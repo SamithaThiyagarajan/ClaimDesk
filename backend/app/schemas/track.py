@@ -49,4 +49,9 @@ class TrackOut(BaseModel):
     documents: TrackDocumentsOut
     estimate_total_inr: int
     settled_amount_inr: Optional[int] = None  # shown only once money is approved/settled
+    # Level 2, customer-safe: the payout appears only where the rules tell the
+    # customer the amount (fast-track approval; the NCB decision, which also
+    # carries the NCB at stake). Flags / rule id / breakdown stay internal.
+    estimated_payable_inr: Optional[int] = None
+    ncb_at_stake_inr: Optional[int] = None
     timeline: list[TrackEventOut]             # customer-visible history only

@@ -39,7 +39,7 @@ def test_newly_filed_claim_appears_in_queue(client, db):
     body = client.get("/api/claims", params={"q": "PC-Q1"}).json()
     assert body["total"] == 1
     item = body["items"][0]
-    assert item["status"] == "MANUAL_REVIEW"
+    assert item["status"] == "FAST_TRACK_APPROVED"  # engine: R7 (payout 6750, network garage)
     assert item["policy_no"] == "MP-1006"
     assert item["holder_first_name"] == "Neha"
 

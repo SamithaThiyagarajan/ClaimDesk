@@ -122,9 +122,16 @@ console.log('\n== Scenario A: complete accident claim ==');
 const a = await POST('/api/claims', buildClaimPayload(wizardState()));
 check('files successfully (200)', a.status === 200, JSON.stringify(a.body));
 check('returns a generated claim ID (CL-…)', /^CL-\d{4}$/.test(a.body?.claim_id || ''), a.body?.claim_id);
-check('status is MANUAL_REVIEW (no missing docs)', a.body?.status === 'MANUAL_REVIEW');
+// Level 2 triage: MP-1006 (no zero-dep) -> 7000*50% + 3000*75% + 2000 - 1000
+// = 6750 <= 25000 at network garage G-01, above the NCB stake (4000) -> R7.
+check('status is FAST_TRACK_APPROVED (engine rule R7)', a.body?.status === 'FAST_TRACK_APPROVED');
 check('missing_documents is empty', Array.isArray(a.body?.missing_documents) && a.body.missing_documents.length === 0);
-check('flags and payout are Level 2 fields (empty/null)', Array.isArray(a.body?.flags) && a.body.flags.length === 0 && a.body.estimated_payable_inr === null);
+check('flags empty and engine payout is 6750', Array.isArray(a.body?.flags) && a.body.flags.length === 0 && a.body.estimated_payable_inr === 6750);
+check(
+  'notifications are the B4 outbox entries (ACK + APPROVED)',
+  JSON.stringify(a.body?.notifications) === JSON.stringify(['ACK', 'APPROVED']),
+  JSON.stringify(a.body?.notifications)
+);
 
 // ---------- 5. Scenario B: incomplete-document accident claim ----------
 console.log('\n== Scenario B: incomplete documents, estimate skipped ==');
@@ -200,7 +207,7 @@ check(
 check(
   'timeline shows exactly the real filing event (nothing invented)',
   trackA.body?.timeline?.length === 1 &&
-    trackA.body.timeline[0].to_status === 'MANUAL_REVIEW' &&
+    trackA.body.timeline[0].to_status === 'FAST_TRACK_APPROVED' &&
     /filed/i.test(trackA.body.timeline[0].text)
 );
 check(
@@ -208,9 +215,16 @@ check(
   trackA.body?.estimate_total_inr === 12000
 );
 check('settled amount is null before approval', trackA.body?.settled_amount_inr === null);
+// Level 2, customer-safe: the fast-track payout is shown (B4 tells the
+// customer the amount), NCB stake is not relevant here, internals stay hidden.
 check(
-  'no internal fields leak (flags, approved amounts, reminders, rejection data)',
-  !['flags', 'approved_amount_inr', 'reminders_sent', 'missing_documents', 'declarations'].some(
+  'engine payout is visible on fast track (6750)',
+  trackA.body?.estimated_payable_inr === 6750 && trackA.body?.ncb_at_stake_inr === null
+);
+check(
+  'no internal fields leak (flags, rule id, decision data, reminders, declarations)',
+  !['flags', 'approved_amount_inr', 'reminders_sent', 'missing_documents', 'declarations',
+    'matched_rule_id', 'decision_reason', 'decision_breakdown'].some(
     (k) => k in trackA.body
   )
 );
@@ -288,14 +302,24 @@ const docsOk = await POST(`/api/claims/${b.body.claim_id}/documents`, {
   policy_no: 'MP-1010',
 });
 check('valid submission returns 200', docsOk.status === 200, JSON.stringify(docsOk.body));
-check('checklist complete -> provisional MANUAL_REVIEW', docsOk.body?.status === 'MANUAL_REVIEW');
+// Level 2 re-evaluation: the checklist is complete but the estimate is EMPTY,
+// so the engine prices the payout at 0 — below the NCB at stake (25% x 30000
+// = 7500) — and rule R6 hands the decision to the customer.
+check(
+  'checklist complete -> engine re-evaluates to CUSTOMER_CONFIRMATION_PENDING (R6)',
+  docsOk.body?.status === 'CUSTOMER_CONFIRMATION_PENDING'
+);
 check('missing list is now empty', docsOk.body?.missing_documents.length === 0);
 const trackBAfter = await GET(`/api/claims/${b.body.claim_id}/track?policy_no=MP-1010`);
 check(
-  'refreshed tracking reflects the submission',
+  'refreshed tracking reflects the submission and the engine decision',
   trackBAfter.body?.documents?.missing.length === 0 &&
     trackBAfter.body?.documents?.submitted.includes('DRIVING_LICENCE') &&
-    trackBAfter.body?.status === 'MANUAL_REVIEW'
+    trackBAfter.body?.status === 'CUSTOMER_CONFIRMATION_PENDING'
+);
+check(
+  'the NCB advisory figures reach the customer (payout 0, NCB stake 7500)',
+  trackBAfter.body?.estimated_payable_inr === 0 && trackBAfter.body?.ncb_at_stake_inr === 7500
 );
 check(
   'submission events are visible in the timeline',

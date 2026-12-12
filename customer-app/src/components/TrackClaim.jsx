@@ -105,6 +105,10 @@ export default function TrackClaim({ initialClaimId = '', initialPolicyNo = '', 
   // Financial figures appear only when the customer-safe API provides them.
   const showEstimate = Boolean(claim && claim.estimate_total_inr > 0);
   const showSettled = claim?.settled_amount_inr != null;
+  // Level 2: the engine's payout appears only where the rules tell the
+  // customer the amount (fast-track approval; the NCB decision).
+  const showPayout = claim?.estimated_payable_inr != null;
+  const showNcbStake = claim?.status === 'CUSTOMER_CONFIRMATION_PENDING' && claim?.ncb_at_stake_inr != null;
 
   return (
     <div className="track">
@@ -187,10 +191,20 @@ export default function TrackClaim({ initialClaimId = '', initialPolicyNo = '', 
           {claim.status === 'CUSTOMER_CONFIRMATION_PENDING' && (
             <Notice kind="info" title="Your decision is needed">
               <p>
-                Our team is asking whether claiming is the right choice for you —
-                sometimes the no-claim bonus you'd lose is worth more than the
-                payout. There's nothing to click here yet: your claims team will
-                contact you, and they record your decision with you directly.
+                Sometimes the no-claim bonus you'd lose by claiming is worth more
+                than the payout itself. Based on your policy:
+              </p>
+              {claim.estimated_payable_inr != null && (
+                <p>
+                  Estimated payout: <strong>{formatINR(claim.estimated_payable_inr)}</strong>
+                  {claim.ncb_at_stake_inr != null && (
+                    <> · No-claim bonus at stake: <strong>{formatINR(claim.ncb_at_stake_inr)}</strong></>
+                  )}
+                </p>
+              )}
+              <p>
+                There's nothing to click here: your claims team will contact you,
+                and they record your decision with you directly.
               </p>
             </Notice>
           )}
@@ -268,13 +282,24 @@ export default function TrackClaim({ initialClaimId = '', initialPolicyNo = '', 
             )}
           </div>
 
-          {(showEstimate || showSettled) && (
+          {(showEstimate || showSettled || showPayout) && (
             <div className="card track__money">
               <h2 className="track__subhead">Amounts</h2>
-              {showEstimate && (
+              {showPayout && (
                 <div className="review-row">
-                  <span className="review-row__label">Repair estimate total</span>
-                  <span className="review-row__value">{formatINR(claim.estimate_total_inr)}</span>
+                  <span className="review-row__label">
+                    {claim.status === 'CUSTOMER_CONFIRMATION_PENDING'
+                      ? 'Estimated payout if you claim'
+                      : 'Estimated payout'}
+                  </span>
+                  <span className="review-row__value review-row__value--strong">
+                    {formatINR(claim.estimated_payable_inr)}
+                    {showNcbStake && (
+                      <span className="track__payout-context">
+                        {' '}· NCB at stake {formatINR(claim.ncb_at_stake_inr)}
+                      </span>
+                    )}
+                  </span>
                 </div>
               )}
               {showSettled && (
@@ -285,9 +310,16 @@ export default function TrackClaim({ initialClaimId = '', initialPolicyNo = '', 
                   </span>
                 </div>
               )}
+              {showEstimate && (
+                <div className="review-row">
+                  <span className="review-row__label">Repair estimate total</span>
+                  <span className="review-row__value">{formatINR(claim.estimate_total_inr)}</span>
+                </div>
+              )}
               <p className="track__money-note">
-                Final payout, if any, is confirmed by our team after review and
-                depends on your policy terms.
+                {showPayout
+                  ? 'Calculated by our automated checks from your policy terms; our team confirms the final amount.'
+                  : 'Final payout, if any, is confirmed by our team after review and depends on your policy terms.'}
               </p>
             </div>
           )}

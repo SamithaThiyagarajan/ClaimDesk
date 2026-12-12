@@ -48,12 +48,12 @@ async function PUT(path, payload) {
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
-function accidentState(policyNo, regNo, withDocs) {
+function accidentState(policyNo, regNo, withDocs, incidentDate = '2026-12-10') {
   return {
     claimType: 'accident',
     policyNo,
     regInput: regNo,
-    incidentDate: '2026-12-10',
+    incidentDate,
     description: 'Reversed into a pole in a mall parking lot; the rear bumper cracked.',
     licence: true,
     alcohol: false,
@@ -74,12 +74,25 @@ console.log('\n== Reset ==');
 const reset0 = await POST('/api/admin/reset', {});
 check('reset to seed state', reset0.status === 200 && reset0.body?.counts?.claims === 13);
 
-// ---------- 1. File two claims like the customer app would ----------
+// ---------- 1. File three claims like the customer app would ----------
 console.log('\n== Filing (customer path) ==');
 const x = await POST('/api/claims', buildClaimPayload(accidentState('MP-1006', 'KA-03-LM-4321', true)));
-check('claim X (complete docs) files as MANUAL_REVIEW', x.status === 200 && x.body?.status === 'MANUAL_REVIEW', x.body?.claim_id);
+check(
+  'claim X (complete docs) fast-tracks — engine rule R7 (payout 4500, network garage)',
+  x.status === 200 && x.body?.status === 'FAST_TRACK_APPROVED',
+  x.body?.claim_id
+);
+check(
+  'claim X filing response carries the engine decision',
+  JSON.stringify(x.body?.flags) === '[]' &&
+    x.body?.estimated_payable_inr === 4500 &&
+    JSON.stringify(x.body?.notifications) === JSON.stringify(['ACK', 'APPROVED'])
+);
 const y = await POST('/api/claims', buildClaimPayload(accidentState('MP-1010', 'KA-05-UV-5566', false)));
 check('claim Y (missing docs) files as DOCS_PENDING', y.status === 200 && y.body?.status === 'DOCS_PENDING', y.body?.claim_id);
+// Z: a second incomplete claim, used later for the document-completion re-evaluation
+const z = await POST('/api/claims', buildClaimPayload(accidentState('MP-1009', 'RJ-14-ST-3344', false, '2026-12-11')));
+check('claim Z (missing docs, MP-1009) files as DOCS_PENDING', z.status === 200 && z.body?.status === 'DOCS_PENDING', z.body?.claim_id);
 
 // ---------- 2. Queue: newly filed claims appear ----------
 console.log('\n== Queue ==');
@@ -94,7 +107,7 @@ check(
   qPolicy.body?.items?.some((c) => c.claim_id === y.body.claim_id)
 );
 const qAll = await GET('/api/claims?limit=500');
-check('queue total grew to 15 (13 seed + 2 new)', qAll.body?.total === 15, `total=${qAll.body?.total}`);
+check('queue total grew to 16 (13 seed + 3 new)', qAll.body?.total === 16, `total=${qAll.body?.total}`);
 const qItem = qAll.body.items.find((c) => c.claim_id === x.body.claim_id);
 check(
   'queue item carries all display fields',
@@ -113,7 +126,7 @@ check(
 const qNewest = await GET('/api/claims?sort=newest&limit=5');
 check(
   'sort=newest puts the freshly filed claim first',
-  qNewest.body?.items?.[0]?.claim_id === y.body.claim_id
+  qNewest.body?.items?.[0]?.claim_id === z.body.claim_id
 );
 const qDocs = await GET('/api/claims?status=DOCS_PENDING&limit=500');
 check(
@@ -148,13 +161,28 @@ check(
 );
 check('estimate_total_inr = 9000 (7000 + 2000)', detailX.body?.estimate_total_inr === 9000);
 check(
-  'Level 2 fields present but not invented (flags empty, payable null)',
-  detailX.body?.flags?.length === 0 && detailX.body?.estimated_payable_inr === null
+  'engine decision persisted (R7, payable 4500, no flags)',
+  detailX.body?.matched_rule_id === 'R7' &&
+    detailX.body?.estimated_payable_inr === 4500 &&
+    detailX.body?.flags?.length === 0
 );
 check(
-  'audit history starts with the real filing event',
-  detailX.body?.history?.length >= 1 &&
-    detailX.body.history[0].event_type === 'CLAIM_CREATED'
+  'financial breakdown persisted for display (deductible, per-line dep, age)',
+  detailX.body?.decision_breakdown?.deductible_inr === 1000 &&
+    detailX.body?.decision_breakdown?.lines?.length === 2 &&
+    detailX.body?.decision_breakdown?.lines[0]?.depreciation_percent === 50 &&
+    detailX.body?.decision_breakdown?.car_age_months > 0
+);
+check(
+  'notification outbox persisted (ACK + APPROVED)',
+  JSON.stringify((detailX.body?.notifications || []).map((n) => n.template)) ===
+    JSON.stringify(['ACK', 'APPROVED'])
+);
+check(
+  'audit history starts with the real filing event and includes the internal triage record',
+  detailX.body?.history?.length >= 2 &&
+    detailX.body.history[0].event_type === 'CLAIM_CREATED' &&
+    detailX.body.history.some((e) => e.event_type === 'TRIAGE' && e.visible_to_customer === false)
 );
 
 // ---------- 4. Status updates ----------
@@ -246,44 +274,80 @@ const trackJson = JSON.stringify(trackX1.body);
 check('private note ABSENT from the actual tracking response', !trackJson.includes('INTERNAL-OPS'));
 check('shared note PRESENT in the customer timeline', trackJson.includes('CUSTOMER-VISIBLE: We have scheduled an inspection'));
 
-// ---------- 6. Status change shows up in customer tracking ----------
-console.log('\n== Status change reflected in tracking ==');
-const moveX = await PATCH(`/api/claims/${x.body.claim_id}/status`, {
-  to_status: 'SENIOR_REVIEW',
-  expected_status: 'MANUAL_REVIEW',
-  reason: 'Estimate above fast-track threshold; needs senior sign-off.',
-  actor: 'ops',
-});
-check('MANUAL_REVIEW -> SENIOR_REVIEW succeeds', moveX.status === 200);
-const trackX2 = await GET(`/api/claims/${x.body.claim_id}/track?policy_no=MP-1006`);
-check(
-  'customer tracking shows the new status with backend wording',
-  trackX2.body?.status === 'SENIOR_REVIEW' &&
-    trackX2.body?.status_message === 'A senior claims specialist is reviewing your claim.'
-);
-check(
-  'status change appears in the customer timeline',
-  trackX2.body?.timeline?.some((ev) => ev.to_status === 'SENIOR_REVIEW')
-);
-
-// ---------- 7. Estimate replacement ----------
-console.log('\n== Estimate replacement ==');
+// ---------- 6. Estimate re-triage: the engine re-evaluates and moves the claim ----------
+console.log('\n== Estimate change re-triages (engine re-evaluation) ==');
+// X sits in FAST_TRACK_APPROVED (automation-owned). Replacing the estimate
+// with a total-loss-sized one re-runs the engine: gross 308001 > 75% of IDV
+// (285000) -> TOTAL_LOSS_CANDIDATE, payout 299001 > 100000 -> HIGH_VALUE,
+// rule R4 -> SENIOR_REVIEW. The old fast-track approval must not survive.
 const estNew = await PUT(`/api/claims/${x.body.claim_id}/estimate`, {
   estimate: [
     { item: 'Rear bumper', part_type: 'plastic', amount_inr: 8000 },
-    { item: 'Paint', part_type: 'paint', amount_inr: 3000 },
-    { item: 'Labour', part_type: 'labour', amount_inr: 2500 },
+    { item: 'Shell replacement', part_type: 'glass', amount_inr: 300001 },
   ],
   actor: 'ops',
 });
-check('estimate replacement succeeds', estNew.status === 200 && estNew.body?.estimate_total_inr === 13500);
+check('estimate replacement succeeds and reports the new engine status', estNew.status === 200 && estNew.body?.status === 'SENIOR_REVIEW');
+check('estimate replacement totals 308001', estNew.body?.estimate_total_inr === 308001);
 const detailX2 = await GET(`/api/claims/${x.body.claim_id}`);
 check(
-  'detail reflects the replaced estimate',
-  detailX2.body?.estimate_total_inr === 13500 && detailX2.body?.estimate?.length === 3
+  'claim re-triaged to SENIOR_REVIEW with rule R4 and risk flags',
+  detailX2.body?.status === 'SENIOR_REVIEW' &&
+    detailX2.body?.matched_rule_id === 'R4' &&
+    detailX2.body?.flags?.includes('TOTAL_LOSS_CANDIDATE') &&
+    detailX2.body?.flags?.includes('HIGH_VALUE')
+);
+check(
+  'detail reflects the replaced estimate and fresh payout',
+  detailX2.body?.estimate_total_inr === 308001 && detailX2.body?.estimated_payable_inr === 303001
 );
 
-// ---------- 8. UI contract assertions (source-level) ----------
+// ---------- 7. Human status change shows up in customer tracking ----------
+console.log('\n== Status change reflected in tracking ==');
+const moveX = await PATCH(`/api/claims/${x.body.claim_id}/status`, {
+  to_status: 'APPROVED',
+  expected_status: 'SENIOR_REVIEW',
+  reason: 'Senior review complete; approved for settlement.',
+  actor: 'ops',
+});
+check('SENIOR_REVIEW -> APPROVED succeeds', moveX.status === 200);
+const trackX2 = await GET(`/api/claims/${x.body.claim_id}/track?policy_no=MP-1006`);
+check(
+  'customer tracking shows the new status with backend wording',
+  trackX2.body?.status === 'APPROVED' &&
+    trackX2.body?.status_message === 'Good news — your claim has been approved.'
+);
+check(
+  'status change appears in the customer timeline',
+  trackX2.body?.timeline?.some((ev) => ev.to_status === 'APPROVED')
+);
+
+// ---------- 8. Document completion re-triages a DOCS_PENDING claim ----------
+console.log('\n== Document completion re-evaluates (claim Z) ==');
+const docsZ = await POST(`/api/claims/${z.body.claim_id}/documents`, {
+  documents: ['DRIVING_LICENCE', 'REPAIR_ESTIMATE', 'PHOTOS'],
+  actor: 'customer',
+  policy_no: 'MP-1009',
+});
+check('checklist completion accepted', docsZ.status === 200);
+// Engine: MP-1009 (NCB stake 3750) -> payout 4500 > stake, <= 25000, network
+// garage -> rule R7 fast-track. The checklist no longer holds R3.
+check(
+  'claim Z re-triaged to FAST_TRACK_APPROVED (R7) when documents completed',
+  docsZ.body?.status === 'FAST_TRACK_APPROVED'
+);
+const detailZ = await GET(`/api/claims/${z.body.claim_id}`);
+check(
+  'claim Z notifications grew to ACK, DOCS_MISSING, APPROVED',
+  JSON.stringify((detailZ.body?.notifications || []).map((n) => n.template)) ===
+    JSON.stringify(['ACK', 'DOCS_MISSING', 'APPROVED'])
+);
+check(
+  'claim Z engine fields persisted (R7, payable 4500)',
+  detailZ.body?.matched_rule_id === 'R7' && detailZ.body?.estimated_payable_inr === 4500
+);
+
+// ---------- 9. UI contract assertions (source-level) ----------
 console.log('\n== UI contract (source-level) ==');
 const apiSrc = readFileSync(new URL('../src/api.js', import.meta.url), 'utf8');
 const detailSrc = readFileSync(new URL('../src/ClaimDetail.jsx', import.meta.url), 'utf8');
@@ -298,6 +362,10 @@ check(
 check(
   'ops blocks actions on terminal statuses from /api/meta',
   detailSrc.includes('terminal_statuses')
+);
+check(
+  'ops detail renders the persisted triage decision (rule, reason, breakdown)',
+  detailSrc.includes('matched_rule_id') && detailSrc.includes('decision_reason') && detailSrc.includes('decision_breakdown')
 );
 {
   const queueSrc = readFileSync(new URL('../src/Queue.jsx', import.meta.url), 'utf8');
@@ -315,7 +383,7 @@ check(
   );
 }
 
-// ---------- 9. Reset ----------
+// ---------- 10. Reset ----------
 console.log('\n== Reset ==');
 const reset1 = await POST('/api/admin/reset', {});
 check('reset back to the 13 seed claims', reset1.status === 200 && reset1.body?.counts?.claims === 13);

@@ -24,8 +24,15 @@ All errors return `{"detail": "<human-readable message>"}`.
 ## Status model
 
 ```
-Filing (Stage A provisional):  complete docs -> MANUAL_REVIEW
-                               missing docs -> DOCS_PENDING
+Filing (Level 2 engine decides at POST /api/claims):
+  R1 policy inactive          -> REJECT_RECOMMENDED
+  R2 exclusion                -> REJECT_RECOMMENDED
+  R3 missing documents        -> DOCS_PENDING
+  R4 theft / total loss / high value -> SENIOR_REVIEW
+  R5 early / late / duplicate -> MANUAL_REVIEW
+  R6 payout < NCB at stake    -> CUSTOMER_CONFIRMATION_PENDING
+  R7 payout <= 25000 @ network garage -> FAST_TRACK_APPROVED
+  R8 otherwise                -> MANUAL_REVIEW
 
 Manual transition matrix (ops):
   DOCS_PENDING                   -> MANUAL_REVIEW
@@ -44,7 +51,10 @@ Terminal (no further modifications of any kind):
 ```
 
 `status_updated_at` changes **only when the status changes** — notes and
-estimate edits leave it untouched.
+estimate edits leave it untouched. The engine may move a claim only while it
+sits in DOCS_PENDING / FAST_TRACK_APPROVED / CUSTOMER_CONFIRMATION_PENDING
+(document or estimate changes); human-held review states keep their status
+(fresh financials only); APPROVED and terminal claims are never re-evaluated.
 
 ---
 
@@ -104,10 +114,18 @@ Empty `documents_submitted`/`estimate` allowed. `reported_at` is generated
 from the server clock (IST) when omitted. `vehicle_reg_no` is verified against
 the policy when supplied; practice requests omit it.
 
-Response `200` (exact contract — do not change):
+Response `200` (exact contract — do not change; values are the engine's
+decision for the filed claim):
 ```json
-{"claim_id": "CL-0117", "status": "MANUAL_REVIEW", "flags": [], "estimated_payable_inr": null, "missing_documents": [], "notifications": []}
+{"claim_id": "CL-0117", "status": "FAST_TRACK_APPROVED", "flags": [], "estimated_payable_inr": 6750, "missing_documents": [], "notifications": ["ACK", "APPROVED"]}
 ```
+- `status`/`flags`/`estimated_payable_inr`/`missing_documents` come from the
+  deterministic triage engine (rules Parts A & B) run in the same transaction.
+- `notifications` lists the queued outbox templates (B4): always `"ACK"` on a
+  new claim, plus `"DOCS_MISSING"` (R3), `"APPROVED"` (R7) or `"NCB_ADVISORY"`
+  (R6) when the engine lands the claim in one of those statuses.
+  REJECT_RECOMMENDED / review statuses queue **nothing** — rejections are
+  never communicated automatically.
 Errors: `409` supplied `claim_id` already exists; `422` validation errors.
 
 ### `GET /api/claims/{claim_id}/track?policy_no=MP-1006`
@@ -130,6 +148,8 @@ Response `200`:
   "documents": {"required": ["RC", "DRIVING_LICENCE", "REPAIR_ESTIMATE", "PHOTOS"], "submitted": ["RC", "PHOTOS"], "missing": ["DRIVING_LICENCE", "REPAIR_ESTIMATE"]},
   "estimate_total_inr": 17500,
   "settled_amount_inr": null,
+  "estimated_payable_inr": null,
+  "ncb_at_stake_inr": null,
   "timeline": [
     {"timestamp": "2026-12-12T13:10:46", "from_status": null, "to_status": "DOCS_PENDING", "text": "Claim filed as 'accident' ..."}
   ]
@@ -139,9 +159,15 @@ Response `200`:
 Notes for the frontend:
 - `status_message` is a ready-to-display sentence per status; render it as the
   headline. `next_steps` is the action list under it.
-- `timeline` contains only customer-visible events (private ops notes are
-  excluded server-side). Seed claims have empty timelines — never invent history.
+- `timeline` contains only customer-visible events (private ops notes and the
+  internal TRIAGE records are excluded server-side). Seed claims have empty
+  timelines — never invent history.
 - `settled_amount_inr` is non-null only after approval/settlement.
+- Level 2, customer-safe: `estimated_payable_inr` is non-null only where the
+  rules tell the customer the amount (FAST_TRACK_APPROVED,
+  CUSTOMER_CONFIRMATION_PENDING; the latter also carries `ncb_at_stake_inr`).
+  Provisional DOCS_PENDING payouts, flags, the matched rule and the financial
+  breakdown are internal and never appear here.
 - Errors: `403` wrong policy, `404` unknown claim, `422` missing `policy_no`.
 
 ### `POST /api/claims/{claim_id}/documents`
@@ -154,10 +180,11 @@ Response `200`:
 ```json
 {"claim_id": "CL-0111", "documents_submitted": ["RC", "PHOTOS", "DRIVING_LICENCE"], "missing_documents": ["REPAIR_ESTIMATE"], "status": "DOCS_PENDING"}
 ```
-When the checklist becomes complete, a `DOCS_PENDING` claim automatically moves
-to `MANUAL_REVIEW` (provisional until Level 2 re-evaluation) — the response's
-`status` reflects it. Duplicates are ignored. Errors: `403` wrong policy, `409`
-terminal claim, `422` unknown document / customer without `policy_no`.
+When the checklist becomes complete on a `DOCS_PENDING` claim, the triage
+engine re-evaluates it and the response's `status` reflects the new rule
+outcome (e.g. FAST_TRACK_APPROVED via R7, MANUAL_REVIEW via R5). Duplicates
+are ignored. Errors: `403` wrong policy, `409` terminal claim, `422` unknown
+document / customer without `policy_no`.
 
 ---
 
@@ -210,32 +237,46 @@ Response `200`:
 ### `GET /api/claims/{claim_id}` — ops claim detail
 
 Everything on one screen: claim, policy + vehicle, garage, declarations,
-documents, estimate, flags, SLA state and the full audit history.
+documents, estimate, flags, SLA state, the engine's triage decision and the
+full audit history.
 
 Response `200` (abridged):
 ```json
 {
-  "claim_id": "CL-0101", "claim_type": "accident", "status": "SETTLED",
-  "status_updated_at": "2026-02-18T12:00:00",
-  "incident_date": "2026-02-10", "reported_at": "2026-02-10T19:20:00",
-  "description": "Rear-ended at a signal on EM Bypass.",
+  "claim_id": "CL-0117", "claim_type": "accident", "status": "FAST_TRACK_APPROVED",
+  "status_updated_at": "2026-12-12T13:10:46",
+  "incident_date": "2026-12-01", "reported_at": "2026-12-01T20:00:00",
+  "description": "Reversed into a pole; rear bumper cracked.",
   "declarations": {"driver_had_valid_licence": true, "alcohol_involved": false, "commercial_use": false, "cause": "collision"},
   "documents_submitted": ["RC", "DRIVING_LICENCE", "REPAIR_ESTIMATE", "PHOTOS"],
   "missing_documents": [], "flags": [],
-  "estimated_payable_inr": null, "approved_amount_inr": 18000,
+  "estimated_payable_inr": 6750, "approved_amount_inr": null,
+  "matched_rule_id": "R7",
+  "decision_reason": "Estimated payout ₹6,750 is within the fast-track limit and the garage is in network.",
+  "decision_breakdown": {"car_age_months": 88, "deductible_inr": 1000, "lines": [{"item": "Rear bumper", "depreciation_percent": 50, "after_depreciation_inr": 3500}], "total_after_depreciation_inr": 7750, "ncb_at_stake_inr": 4000},
   "reminders_sent": 0, "last_reminder_at": null,
-  "policy": {"policy_no": "MP-1008", "holder_first_name": "Priyanka", "city": "Kolkata",
-             "vehicle": {"make_model": "Hyundai Creta", "reg_no": "WB-06-QR-1122", "first_registration_date": "2024-12-20"},
-             "idv_inr": 1200000, "start_date": "2025-12-20", "end_date": "2026-12-19",
-             "zero_dep_addon": true, "ncb_percent": 20, "base_od_premium_inr": 24000},
-  "garage": {"garage_id": "G-08", "name": "Salt Lake Garage", "city": "Kolkata", "network": true},
-  "estimate": [{"position": 0, "item": "Rear bumper", "part_type": "plastic", "amount_inr": 9000}],
-  "estimate_total_inr": 19000,
+  "notifications": [{"template": "ACK", "recipient": "customer", "created_at": "2026-12-12T13:10:46", "payload": {}},
+                    {"template": "APPROVED", "recipient": "customer", "created_at": "2026-12-12T13:10:46", "payload": {"estimated_payable_inr": 6750}}],
+  "policy": {"policy_no": "MP-1006", "holder_first_name": "Neha", "city": "Bengaluru",
+             "vehicle": {"make_model": "Maruti Swift", "reg_no": "KA-03-LM-4321", "first_registration_date": "2019-07-01"},
+             "idv_inr": 380000, "start_date": "2026-07-01", "end_date": "2027-06-30",
+             "zero_dep_addon": false, "ncb_percent": 50, "base_od_premium_inr": 8000},
+  "garage": {"garage_id": "G-01", "name": "Silk Board Motors", "city": "Bengaluru", "network": true},
+  "estimate": [{"position": 0, "item": "Rear bumper", "part_type": "plastic", "amount_inr": 7000}],
+  "estimate_total_inr": 12000,
   "history": [{"timestamp": "...", "actor": "customer", "event_type": "CLAIM_CREATED",
-               "from_status": null, "to_status": "DOCS_PENDING", "text": "Claim filed ...",
+               "from_status": null, "to_status": "FAST_TRACK_APPROVED", "text": "Claim filed ...",
                "visible_to_customer": true}]
 }
 ```
+
+Notes for the frontend:
+- `matched_rule_id` / `decision_reason` / `decision_breakdown` are the
+  persisted engine decision (null for seed claims — they are never
+  re-evaluated). Render the breakdown for explainability.
+- `notifications` is the B4 outbox for this claim (recorded, not sent).
+- `history` includes internal `TRIAGE` events with
+  `visible_to_customer: false` — badge them "Internal only" like private notes.
 
 ### `PATCH /api/claims/{claim_id}/status`
 
@@ -263,10 +304,16 @@ Response `200`: `{"claim_id": "CL-0115", "note": {"timestamp": "...", "actor": "
 ### `PUT /api/claims/{claim_id}/estimate`
 
 Replace the whole estimate (checklist data, not file storage). Same line schema
-as filing; part types validated; amounts ≥ 0.
+as filing; part types validated; amounts ≥ 0. The triage engine re-evaluates
+afterwards: automation-owned statuses (DOCS_PENDING, FAST_TRACK_APPROVED,
+CUSTOMER_CONFIRMATION_PENDING) may move to the new rule outcome; human-held
+review states keep their status but get fresh financials; APPROVED/terminal
+claims are never re-evaluated (terminal → 409 as before).
 
 Request: `{"estimate": [{"item": "Bonnet", "part_type": "metal", "amount_inr": 14000}], "actor": "ops"}`
-Response `200`: `{"claim_id": "CL-0115", "estimate": [{"position": 0, "item": "Bonnet", "part_type": "metal", "amount_inr": 14000}], "estimate_total_inr": 14000}`
+Response `200`: `{"claim_id": "CL-0115", "status": "SENIOR_REVIEW", "estimate": [{"position": 0, "item": "Bonnet", "part_type": "metal", "amount_inr": 14000}], "estimate_total_inr": 14000}`
+(`status` is the post-re-evaluation status; it may differ from the status
+before the edit.)
 
 ---
 
@@ -320,7 +367,8 @@ Contract will be `{"now": "2026-12-12T18:00:00"}` →
 
 Every modification writes an `audit_events` row in the same transaction as the
 change: `id, claim_id, timestamp, actor, event_type, from_status, to_status,
-text, visible_to_customer`. Event types so far: `CLAIM_CREATED`,
-`STATUS_CHANGED`, `DOCUMENTS_SUBMITTED`, `NOTE`, `ESTIMATE_UPDATED`.
-Seed claims carry **no** invented history — rows exist only for actions that
-actually happened.
+text, visible_to_customer`. Event types: `CLAIM_CREATED`, `TRIAGE` (Level 2
+engine decision record, actor `engine`, always internal),
+`STATUS_CHANGED` (human and engine moves), `DOCUMENTS_SUBMITTED`, `NOTE`,
+`ESTIMATE_UPDATED`. Seed claims carry **no** invented history — rows exist
+only for actions that actually happened.

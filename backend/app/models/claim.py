@@ -47,6 +47,11 @@ class Claim(Base):
     flags: Mapped[Optional[list]] = mapped_column(JSON, nullable=True, default=None)
     missing_documents: Mapped[Optional[list]] = mapped_column(JSON, nullable=True, default=None)
 
+    # Level 2 triage decision (engine output, persisted for explainability)
+    matched_rule_id: Mapped[Optional[str]] = mapped_column(String(8), nullable=True, default=None)
+    decision_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True, default=None)
+    decision_breakdown: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True, default=None)
+
     # One-to-many: estimate lines stored in their own table
     lines: Mapped[list["EstimateLine"]] = relationship(
         back_populates="claim",

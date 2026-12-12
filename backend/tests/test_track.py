@@ -1,6 +1,7 @@
 """Customer tracking: policy verification, customer-safe payload, status messages,
 timeline privacy, no invented history for seeds."""
 from backend.tests.test_claim_create import practice_claim
+from backend.tests.test_queue_priority import review_claim
 
 
 def track(client, claim_id="CL-0111", policy_no="MP-1010"):
@@ -37,12 +38,16 @@ def test_track_requires_matching_policy(client):
 
 def test_track_customer_safe_fields_only(client):
     body = track(client, claim_id="CL-0113", policy_no="MP-1009").json()
-    # internal fields never leak
-    for forbidden in ("flags", "reminders_sent", "last_reminder_at", "declarations", "actor", "visible_to_customer"):
+    # internal fields never leak — including the Level 2 decision fields
+    for forbidden in ("flags", "reminders_sent", "last_reminder_at", "declarations", "actor",
+                      "visible_to_customer", "matched_rule_id", "decision_reason", "decision_breakdown"):
         assert forbidden not in body
     # DOCS_PENDING with 3 reminders still reads customer-friendly
     assert body["status"] == "DOCS_PENDING"
     assert body["documents"]["missing"] == ["DRIVING_LICENCE", "REPAIR_ESTIMATE", "PHOTOS"]
+    # a provisional payout is not shown to the customer while documents are missing
+    assert body["estimated_payable_inr"] is None
+    assert body["ncb_at_stake_inr"] is None
 
 
 def test_track_status_messages_customer_friendly(client):
@@ -72,8 +77,10 @@ def test_reject_recommended_wording_neutral(client):
 
 
 def test_track_timeline_shows_visible_events_only(client):
-    # new claim: filing is visible; private note is not; shared note is
-    filed = client.post("/api/claims", json=practice_claim(claim_id="PC-TRK")).json()
+    # new claim (engine MANUAL_REVIEW via early-claim override): filing is
+    # visible; the internal TRIAGE event is not; private note is not; shared
+    # note and the ops status change are.
+    filed = client.post("/api/claims", json=review_claim(claim_id="PC-TRK")).json()
     client.post("/api/claims/PC-TRK/notes", json={"text": "internal: verify estimate", "actor": "ops"})
     client.post("/api/claims/PC-TRK/notes", json={
         "text": "We are reviewing your claim.", "actor": "ops", "visible_to_customer": True,
@@ -83,7 +90,7 @@ def test_track_timeline_shows_visible_events_only(client):
     })
     body = track(client, claim_id="PC-TRK", policy_no="MP-1006").json()
     texts = [e["text"] for e in body["timeline"]]
-    assert len(texts) == 3  # created + shared note + status change
+    assert len(texts) == 3  # created + shared note + status change (TRIAGE stays internal)
     assert any("internal: verify estimate" not in t for t in texts)
     assert all("internal" not in t for t in texts)
     assert body["status"] == "APPROVED"

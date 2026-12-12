@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from backend.app import clock, constants
 from backend.app.models import AuditEvent, Claim, EstimateLine
 from backend.app.schemas.ops import DocumentSubmitIn, EstimateUpdateIn, NoteIn, StatusUpdateIn
+from backend.app.services import evaluation_service
 from backend.app.services.claim_service import (
     missing_documents_for,
     validate_documents,
@@ -119,15 +120,12 @@ def submit_documents(db: Session, claim: Claim, payload: DocumentSubmitIn) -> Cl
     missing = missing_documents_for(claim.claim_type, claim.documents_submitted)
     claim.missing_documents = missing
 
-    # Provisional Stage-B rule: complete checklist moves a DOCS_PENDING claim to review.
-    # Level 2 replaces this with full automated re-evaluation.
+    # Level 2: a completed checklist re-runs the triage engine (rule R3 no
+    # longer holds, so the claim moves to whatever the rules now say — review,
+    # fast-track, senior review...). Re-evaluation happens inside this
+    # transaction; the engine may queue status-change notifications.
     if claim.status == "DOCS_PENDING" and not missing:
-        from_status = claim.status
-        claim.status = "MANUAL_REVIEW"
-        claim.status_updated_at = clock.now()
-        _audit(db, claim, "STATUS_CHANGED", "system",
-               f"All required documents received; moved from {from_status} to MANUAL_REVIEW.",
-               from_status=from_status, to_status="MANUAL_REVIEW", visible=True)
+        evaluation_service.reevaluate(db, claim, allow_status_change=True)
 
     db.commit()
     db.refresh(claim)
@@ -147,7 +145,14 @@ def add_note(db: Session, claim: Claim, payload: NoteIn) -> AuditEvent:
 
 
 def update_estimate(db: Session, claim: Claim, payload: EstimateUpdateIn) -> Claim:
-    """Replace the full estimate (checklist data, not file storage)."""
+    """Replace the full estimate (checklist data, not file storage).
+
+    Level 2: an estimate change re-runs triage. Automation-owned statuses
+    (DOCS_PENDING, FAST_TRACK_APPROVED, CUSTOMER_CONFIRMATION_PENDING) may
+    move to the rule's new outcome; human-held review states get fresh
+    financials/flags but keep their status; terminal states are rejected
+    above; APPROVED (a human decision) is not re-evaluated at all.
+    """
     _reject_terminal(claim)
     validate_estimate(payload.estimate)
 
@@ -158,6 +163,12 @@ def update_estimate(db: Session, claim: Claim, payload: EstimateUpdateIn) -> Cla
     total = sum(line.amount_inr for line in payload.estimate)
     _audit(db, claim, "ESTIMATE_UPDATED", payload.actor or "ops",
            f"Estimate replaced with {len(payload.estimate)} line(s); gross total ₹{total:,}.", visible=True)
+
+    if claim.status in evaluation_service.STATUS_MAY_MOVE:
+        evaluation_service.reevaluate(db, claim, allow_status_change=True)
+    elif claim.status in evaluation_service.REFRESH_ONLY:
+        evaluation_service.reevaluate(db, claim, allow_status_change=False)
+
     db.commit()
     db.refresh(claim)
     return claim

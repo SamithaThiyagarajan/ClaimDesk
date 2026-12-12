@@ -87,6 +87,18 @@ def build_track_view(db: Session, claim_id: str, policy_no: str) -> dict:
         else None
     )
 
+    # Level 2, customer-safe by construction: the payout figure appears only
+    # where the rules themselves tell the customer the amount (B4) — the
+    # fast-track approval and the NCB decision. Flags, the matched rule and
+    # the financial breakdown are internal and never exposed here; a
+    # DOCS_PENDING payout stays provisional and private to avoid anchoring.
+    ncb_at_stake = (claim.decision_breakdown or {}).get("ncb_at_stake_inr")
+    estimated_payable = (
+        claim.estimated_payable_inr
+        if claim.status in ("FAST_TRACK_APPROVED", "CUSTOMER_CONFIRMATION_PENDING")
+        else None
+    )
+
     return {
         "claim_id": claim.claim_id,
         "claim_type": claim.claim_type,
@@ -115,6 +127,8 @@ def build_track_view(db: Session, claim_id: str, policy_no: str) -> dict:
         },
         "estimate_total_inr": sum(line.amount_inr for line in claim.lines),
         "settled_amount_inr": settled_amount,
+        "estimated_payable_inr": estimated_payable,
+        "ncb_at_stake_inr": ncb_at_stake if claim.status == "CUSTOMER_CONFIRMATION_PENDING" else None,
         "timeline": [
             {
                 "timestamp": event.timestamp,

@@ -68,16 +68,23 @@ def test_free_text_cause_accepted(client):
 
 
 @pytest.mark.parametrize(
-    "claim_type,docs",
+    "claim_type,docs,expected_status,expected_rule",
     [
-        ("accident", ["RC", "DRIVING_LICENCE", "REPAIR_ESTIMATE", "PHOTOS"]),
-        ("theft", ["RC", "DRIVING_LICENCE", "FIR", "BOTH_KEYS"]),
-        ("flood", ["RC", "PHOTOS", "REPAIR_ESTIMATE"]),
-        ("glass", ["RC", "PHOTOS", "REPAIR_ESTIMATE"]),
+        # MP-1006 (no zero-dep): 7000*50% + 3000*75% + 2000 - 1000 = 6750,
+        # network garage -> R7. Theft pays IDV 380000 - 1000 = 379000 -> R4.
+        ("accident", ["RC", "DRIVING_LICENCE", "REPAIR_ESTIMATE", "PHOTOS"], "FAST_TRACK_APPROVED", "R7"),
+        ("theft", ["RC", "DRIVING_LICENCE", "FIR", "BOTH_KEYS"], "SENIOR_REVIEW", "R4"),
+        ("flood", ["RC", "PHOTOS", "REPAIR_ESTIMATE"], "FAST_TRACK_APPROVED", "R7"),
+        ("glass", ["RC", "PHOTOS", "REPAIR_ESTIMATE"], "FAST_TRACK_APPROVED", "R7"),
     ],
 )
-def test_every_practice_shape_is_accepted(client, claim_type, docs):
-    """All four claim types with their full document set must file cleanly."""
+def test_every_practice_shape_is_accepted(client, claim_type, docs, expected_status, expected_rule):
+    """All four claim types with their full document set must file cleanly and
+    receive the engine outcome the rules produce for this payload."""
     r = client.post("/api/claims", json=practice_claim(claim_type=claim_type, documents_submitted=docs))
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "MANUAL_REVIEW"
+    body = r.json()
+    assert body["status"] == expected_status
+    assert r.json()["claim_id"]
+    stored = client.get(f"/api/claims/{body['claim_id']}").json()
+    assert stored["matched_rule_id"] == expected_rule

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import StatusPill from '../components/StatusPill.jsx';
 import Notice from '../components/Notice.jsx';
-import { DOCUMENT_LABELS } from '../labels.js';
+import { DOCUMENT_LABELS, formatINR } from '../labels.js';
 
-// Next-step copy for the two provisional statuses a newly filed claim gets
-// (complete documents -> MANUAL_REVIEW, missing -> DOCS_PENDING). Anything
-// unexpected still renders, with the raw status.
+// Next-step copy per status a newly filed claim can land in after the Level 2
+// triage engine runs. REJECT_RECOMMENDED is worded neutrally on purpose: the
+// backend never tells the customer about a rejection before a human confirms
+// it (rules B4). Anything unexpected still renders, with the raw status.
 const NEXT_STEPS = {
   DOCS_PENDING: [
     'Arrange the missing documents listed above.',
@@ -17,6 +18,32 @@ const NEXT_STEPS = {
     'We will contact you if anything more is needed.',
     'Keep your claim ID handy and quote it in any communication.',
   ],
+  SENIOR_REVIEW: [
+    'Your claim needs a senior specialist\u2019s sign-off.',
+    'No action is needed from you right now.',
+    'Keep your claim ID handy and quote it in any communication.',
+  ],
+  FAST_TRACK_APPROVED: [
+    'Automated checks approved your claim on fast track.',
+    'Our team will process the payment and contact you.',
+    'Keep your claim ID handy and quote it in any communication.',
+  ],
+  REJECT_RECOMMENDED: [
+    'Our team is completing final verification of your claim.',
+    'We will contact you with the outcome \u2014 no action is needed now.',
+  ],
+  CUSTOMER_CONFIRMATION_PENDING: [
+    'Our team will call you to discuss whether claiming is the best choice for you.',
+    'Your decision decides whether the claim proceeds.',
+  ],
+};
+
+// The payout figure appears only where the rules tell the customer the amount
+// (fast-track approval; the NCB decision). DOCS_PENDING amounts stay
+// provisional and private.
+const PAYOUT_LABEL = {
+  FAST_TRACK_APPROVED: 'Estimated payout (fast track)',
+  CUSTOMER_CONFIRMATION_PENDING: 'Estimated payout if you claim',
 };
 
 export default function SuccessScreen({ result, onHome, onAnother, onTrack }) {
@@ -27,6 +54,9 @@ export default function SuccessScreen({ result, onHome, onAnother, onTrack }) {
       'Keep your claim ID handy and quote it in any communication.',
     ];
   const missing = result.missing_documents || [];
+  const payoutLabel = PAYOUT_LABEL[result.status];
+  const showPayout = Boolean(payoutLabel && result.estimated_payable_inr != null);
+  const showNcbStake = result.status === 'CUSTOMER_CONFIRMATION_PENDING' && result.ncb_at_stake_inr != null;
 
   async function copyId() {
     try {
@@ -71,6 +101,22 @@ export default function SuccessScreen({ result, onHome, onAnother, onTrack }) {
             </div>
           )}
         </div>
+
+        {showPayout && (
+          <div className="success__block">
+            <h2>Amount</h2>
+            <p className="success__payout">
+              {payoutLabel}: <strong>{formatINR(result.estimated_payable_inr)}</strong>
+              {showNcbStake && (
+                <> · No-claim bonus at stake: <strong>{formatINR(result.ncb_at_stake_inr)}</strong></>
+              )}
+            </p>
+            <p className="success__payout-note">
+              Calculated by our automated checks from your policy terms; our team
+              confirms the final amount.
+            </p>
+          </div>
+        )}
 
         <div className="success__block">
           <h2>What happens next</h2>

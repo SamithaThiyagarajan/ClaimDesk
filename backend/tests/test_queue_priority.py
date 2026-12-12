@@ -28,6 +28,18 @@ def test_full_priority_order_with_pinned_clock(client, monkeypatch):
     assert ids == EXPECTED_SEED_ORDER
 
 
+# A payload the engine places in MANUAL_REVIEW: incident within 15 days of
+# MP-1006's start_date (2026-07-01) -> EARLY_CLAIM -> rule R5. Level 2 files
+# the old practice payload as FAST_TRACK_APPROVED, so review-status queue
+# tests use this override to get a genuinely engine-decided review claim.
+def review_claim(**overrides):
+    return practice_claim(
+        incident_date="2026-07-05",
+        reported_at="2026-07-05T10:00:00",
+        **overrides,
+    )
+
+
 def test_s3_boundary_splits_reviews_at_48_hours(client, db, monkeypatch):
     """49h-old review -> overdue (tier 0); exactly 48h and 47h -> normal review (tier 1).
     Within a tier the older status change comes first."""
@@ -35,8 +47,9 @@ def test_s3_boundary_splits_reviews_at_48_hours(client, db, monkeypatch):
     from backend.app.models import Claim
 
     for cid, hours in (("PQ-49", 49), ("PQ-48", 48), ("PQ-47", 47)):
-        r = client.post("/api/claims", json=practice_claim(claim_id=cid))
+        r = client.post("/api/claims", json=review_claim(claim_id=cid))
         assert r.status_code == 200
+        assert r.json()["status"] == "MANUAL_REVIEW"  # engine R5, as the test requires
         row = db.query(Claim).filter(Claim.claim_id == cid).one()
         row.status_updated_at = datetime(2026, 12, 12, 18, 0, 0) - timedelta(hours=hours)
         db.add(row)
@@ -49,9 +62,11 @@ def test_s3_boundary_splits_reviews_at_48_hours(client, db, monkeypatch):
 
 
 def test_newly_filed_claim_does_not_jump_over_overdue_reviews(client, monkeypatch):
-    """A fresh MANUAL_REVIEW claim (0h) ranks below overdue reviews but above settlement."""
+    """A fresh engine-decided MANUAL_REVIEW claim (0h) ranks below overdue
+    reviews but above settlement."""
     monkeypatch.setenv("CLAIMDESK_NOW", "2026-12-12T18:00:00")
-    assert client.post("/api/claims", json=practice_claim(claim_id="PQ-FRESH")).status_code == 200
+    filed = client.post("/api/claims", json=review_claim(claim_id="PQ-FRESH")).json()
+    assert filed["status"] == "MANUAL_REVIEW"
     ids = [i["claim_id"] for i in client.get("/api/claims").json()["items"]]
     assert ids.index("CL-0115") < ids.index("PQ-FRESH")     # overdue review wins
     assert ids.index("PQ-FRESH") < ids.index("CL-0104")     # fresh review beats settlement
