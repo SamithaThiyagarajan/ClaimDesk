@@ -97,11 +97,45 @@ Level 2 (automated triage).
   (sessionStorage); every business value (types, documents, part types) comes
   from `GET /api/meta` — no duplicated business rules
 
+### Stage E — ops desk (`ops-app/`, React + Vite on :3001)
+- **Queue**: backend default `attention` ordering preserved (overdue reviews
+  first → reviews → settlements → customer-dependent → terminal); search
+  (claim ID / policy), status + type filters from `/api/meta`, flag filter
+  (text input per the API contract, plus one-click chips derived from loaded
+  rows), attention/newest/oldest sorting, 25-per-page pagination, manual
+  refresh for newly filed claims; loading / empty / error states
+- Time in status displayed from the API's `hours_in_status` (emphasised for
+  review statuses); **no SLA threshold hard-coded** — the backend owns the
+  48h rule and the ordering
+- Queue columns: claim ID, policy + holder, type, status pill, flags,
+  missing-docs count, gross estimate total, time in status, reported time
+- **Claim detail** (opens from any row; queue stays mounted so filters and
+  page survive going back): policy + vehicle, incident + declarations,
+  garage (network/reimbursement), submitted vs missing documents, estimate
+  breakdown, risk flags (empty until Level 2 — displayed only when present),
+  estimated payable / approved amount shown only when the backend has
+  calculated them, full audit history with actor + event type +
+  "Internal only" / "Visible to customer" badges
+- **Status actions**: targets read live from `/api/meta`
+  `status_transitions` (matrix never re-implemented); every update sends the
+  on-screen status as `expected_status`; 409 explains that the claim changed
+  and refreshes the detail automatically; rejection reason required
+  client-side when target is REJECTED; automated statuses are simply not
+  offered because the matrix never targets them
+- **Notes**: private by default ("Internal only") with an explicit
+  "Visible to customer" checkbox and live wording of what will happen
+- **Estimate editor**: full replacement via `PUT /api/claims/{id}/estimate`
+  with add/remove lines and part types from `/api/meta`
+- **Terminal claims** (from `/api/meta` `terminal_statuses`): all mutation
+  forms replaced by a terminal notice — no unsupported actions offered
+- Root `start-all.cmd` / `start-all.ps1` start backend + both frontends in
+  three windows; root `README.md` documents the 3-command startup
+
 ## Architecture
 
 ```
 customer app (React:3000)          ─┐
-ops app (React:3001, later)         ┼─> FastAPI backend (:8000) ─> SQLite (backend/claimdesk.db)
+ops app (React:3001)                ┼─> FastAPI backend (:8000) ─> SQLite (backend/claimdesk.db)
 check_practice.py (judges)         ─┘         │
                                        routes -> services -> models (modular monolith)
                                        audit_events: append-only, written in the
@@ -117,21 +151,39 @@ check_practice.py (judges)         ─┘         │
 
 ## How to run
 
+One-time setup:
+
 ```bash
 pip install -r requirements.txt
+npm install --prefix customer-app
+npm install --prefix ops-app
+```
+
+Start all three apps (Windows):
+
+```bash
+start-all.cmd                    # backend + customer + ops in three windows
+```
+
+or individually:
+
+```bash
 python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000   # backend + API docs at /docs
+npm run dev --prefix customer-app                                     # customer app on http://localhost:3000
+npm run dev --prefix ops-app                                          # ops app on http://localhost:3001
 python -m pytest -q                                                   # 100 tests
 python check_practice.py http://localhost:8000                        # judges' practice check
-cd customer-app && npm install && npm run dev                         # customer app on http://localhost:3000
-node customer-app/scripts/verify.mjs                                  # customer-app end-to-end checks (backend must be up)
+node customer-app/scripts/verify.mjs                                  # customer-app end-to-end checks
+node ops-app/scripts/verify-ops.mjs                                   # ops-app end-to-end checks
 ```
 
 ## Test results (latest run)
 
 ```
-Backend:          100 passed, 0 failed  (26s)
+Backend:          100 passed, 0 failed  (29s)
 Customer app:     53/53 checks passed   (customer-app/scripts/verify.mjs)
-Production build: vite build clean (48 modules)
+Ops app:          40/40 checks passed   (ops-app/scripts/verify-ops.mjs)
+Production build: vite build clean (both frontends)
 ```
 
 Backend coverage includes: seeding/reset exactness, restart persistence, queue
@@ -164,14 +216,25 @@ claims through the same payload builder the wizard UI uses:
   unknown doc (422), missing policy_no (422), wrong policy (403), completes
   the checklist → MANUAL_REVIEW and the refreshed tracking reflects it; theft
   tracking asks FIR + BOTH_KEYS and hides zero amounts
+- **ops workflow** (files claims via the customer app's own payload builder,
+  then drives them through the ops API): newly filed claims appear in the
+  queue (search, filters, sorts verified; default order = backend attention
+  order); detail shows policy/vehicle/declarations/estimate/audit with
+  Level 2 fields present but not invented; DOCS_PENDING → MANUAL_REVIEW with
+  `expected_status` succeeds; stale `expected_status` → 409; automated
+  status as target → 422; rejection without reason → 422, with reason →
+  REJECTED; terminal claim blocks status + notes + estimate with 409;
+  private note absent from customer tracking while shared note appears;
+  status change (→ SENIOR_REVIEW) reaches customer tracking with backend
+  wording; estimate replacement reflected in detail; source-level checks:
+  `expected_status` always sent, transitions/terminal read from `/api/meta`,
+  no SLA threshold hard-coded, note visibility labels present
 - database reset to the 13 seed claims afterwards
 
 ## Remaining frontend work (next sessions)
 
-1. Ops app (:3001): queue with priority groups + filters → claim detail with
-   status actions (disable disallowed transitions via `/api/meta`), notes,
-   estimate editor, audit history.
-2. README with architecture diagram; product note; decision-log entries.
+1. README with architecture diagram — done (root README.md); product note and
+   decision-log entries remain for submission.
 
 ## Pending for Level 2 (not started, by design)
 
@@ -191,6 +254,15 @@ claims through the same payload builder the wizard UI uses:
 - No real file uploads (document checklist by design)
 - `flags`/`estimated_payable_inr` are Level 2 fields: present, null/empty until then
 - SQLite single-writer: adequate for the buildathon scale
+- Ops app: no explicit SLA/overdue indicator exists in the queue API, so the
+  queue displays time-in-status (from `hours_in_status`) and preserves the
+  backend's attention ordering instead of computing "overdue" itself — the
+  48h threshold stays backend-only
+- Ops app: the queue's flag filter is a text input (comma-separated, matching
+  the API contract) plus chips derived from loaded rows, because `/api/meta`
+  does not enumerate flag names; seed data has no flags until Level 2 runs
+- Ops app: document submission on behalf of customers is not offered — the
+  checklist API is the customer flow; ops has notes/status/estimate instead
 - Customer app: CUSTOMER_CONFIRMATION_PENDING has no self-service action — the
   backend exposes no customer confirmation endpoint, so the tracking page
   shows an explanatory notice ("your claims team will contact you") instead
