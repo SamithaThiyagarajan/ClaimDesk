@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 
 from backend.app import config, database
-from backend.app.routes import admin, claims, garages, policies
+from backend.app.routes import admin, claims, garages, meta, ops, policies, track
 from backend.app.services import seed_service
 
 
@@ -48,6 +48,9 @@ def create_app(db_url: str | None = None) -> FastAPI:
     app.include_router(policies.router)
     app.include_router(garages.router)
     app.include_router(claims.router)
+    app.include_router(ops.router)
+    app.include_router(track.router)
+    app.include_router(meta.router)
     app.include_router(admin.router)
     return app
 

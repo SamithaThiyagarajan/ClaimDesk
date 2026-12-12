@@ -4,30 +4,29 @@ The buildathon world runs on IST timestamps **without a timezone suffix**
 (e.g. "2026-12-12T18:00:00", see 02-rules Part C). All datetimes produced
 and stored by this app are naive and represent IST.
 
-Scenario date: the brief says "Treat today as 12 Dec 2026", so the clock
-defaults to a fixed moment inside that scenario world instead of the real
-wall clock. This keeps generated timestamps consistent with the seeded
-policy dates and makes every run deterministic.
+Default: the real current time converted to IST (UTC+5:30), so newly filed
+claims and time-in-status are truthful during the demo. The scenario date in
+the brief is 12 Dec 2026, which is the real "today" of the buildathon.
 
 Determinism / testing: set CLAIMDESK_NOW (ISO, no timezone suffix) to pin
 the clock to any instant, e.g. CLAIMDESK_NOW=2026-12-12T10:30:00.
 """
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
-# A representative "now" inside the scenario day.
-SCENARIO_NOW = datetime(2026, 12, 12, 18, 0, 0)
+IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def now() -> datetime:
-    """Current IST moment (naive, no timezone suffix)."""
+    """Current IST moment (naive, no timezone suffix, second precision —
+    matching the seed data and the API contract examples)."""
     raw = os.environ.get("CLAIMDESK_NOW")
     if raw:
         parsed = datetime.fromisoformat(raw)
         if parsed.tzinfo is not None:
             raise ValueError("CLAIMDESK_NOW must be an IST timestamp without timezone suffix")
         return parsed
-    return SCENARIO_NOW
+    return datetime.now(IST).replace(tzinfo=None, microsecond=0)
 
 
 def today() -> date:

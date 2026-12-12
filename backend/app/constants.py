@@ -52,3 +52,32 @@ STATUS_MANUAL_REVIEW = "MANUAL_REVIEW"
 
 # Zero-dep "approved" statuses per M-5 (kept here for Level 2; unused in Stage A).
 APPROVED_STATUSES = ("FAST_TRACK_APPROVED", "APPROVED", "SETTLED")
+
+# ---- Stage B: workflow control ----
+
+# Final states: no further modifications of any kind (Stage B decision).
+TERMINAL_STATUSES = ("SETTLED", "REJECTED", "AUTO_CLOSED")
+
+# Statuses the Level 2 engine assigns (R1/R2 -> REJECT_RECOMMENDED, R6 ->
+# CUSTOMER_CONFIRMATION_PENDING, R7 -> FAST_TRACK_APPROVED, S2 -> AUTO_CLOSED).
+# Ops can work *from* them (e.g. confirm a rejection) but never hand-assign them.
+AUTOMATED_STATUSES = ("FAST_TRACK_APPROVED", "REJECT_RECOMMENDED", "CUSTOMER_CONFIRMATION_PENDING", "AUTO_CLOSED")
+
+# Manual transition matrix (Stage B product decision; see DECISION_LOG).
+# The ops playbook (rules B3) defines only automated transitions, so this
+# matrix governs what ops may do by hand. First principle: missing documents
+# alone never leads to rejection - the claim must be reviewed first.
+STATUS_TRANSITIONS = {
+    "DOCS_PENDING": {"MANUAL_REVIEW"},
+    "MANUAL_REVIEW": {"DOCS_PENDING", "SENIOR_REVIEW", "APPROVED", "REJECTED"},
+    "SENIOR_REVIEW": {"DOCS_PENDING", "MANUAL_REVIEW", "APPROVED", "REJECTED"},
+    "REJECT_RECOMMENDED": {"REJECTED", "MANUAL_REVIEW", "SENIOR_REVIEW"},
+    "CUSTOMER_CONFIRMATION_PENDING": {"MANUAL_REVIEW", "DOCS_PENDING"},
+    "FAST_TRACK_APPROVED": {"SETTLED"},
+    "APPROVED": {"SETTLED"},
+}
+
+# Queue priority threshold — the organizer's own SLA number, not an invention:
+# rules B5/S3 put MANUAL_REVIEW / SENIOR_REVIEW in breach after 48 hours in
+# status. Reviews past this point are the ops queue's top priority group.
+REVIEW_SLA_HOURS = 48
