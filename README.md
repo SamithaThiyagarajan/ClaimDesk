@@ -77,3 +77,27 @@ check_practice.py (judges)  ─┘         │
   status actions, notes and estimate editing.
 - `API.md` — the API contract both frontends consume.
 - `PROJECT_STATUS.md` — what is built, verified and still open.
+
+## Development evidence
+
+- `DECISION_LOG.md` — the product and technical choices behind ClaimDesk, each
+  tied to the verified moment it was first recorded (compiled retrospectively
+  from the session exports below and Git history).
+- `RESEARCH_LOG.md` — findings from the problem statement, rules & API
+  contract, datasets and practice checker, each with its source and the
+  implementation it drove.
+- Git history — seven incremental commits (12:59–16:44, 12 Dec 2026), one per
+  reviewed stage.
+- **OpenCode session exports** — the four original, unedited development
+  transcripts. They are preserved locally and git-ignored
+  (`.gitignore` rule `data/session*.json`), and are available for separate
+  submission to the evaluators:
+
+| File | Size (bytes) | Valid JSON |
+|---|---|---|
+| `data/session.json` | 1,122,256 | yes |
+| `data/session-backend-complete.json` | 3,557,834 | yes |
+| `data/session-level1-complete.json` | 3,050,842 | yes |
+| `data/session-level2-complete.json` | 3,640,774 | yes |
+
+Sizes and JSON validity verified 12 Dec 2026.
