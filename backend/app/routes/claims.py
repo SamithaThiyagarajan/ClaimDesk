@@ -1,0 +1,31 @@
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from backend.app.database import get_db
+from backend.app.schemas.claim import ClaimCreate, ClaimFileResponse
+from backend.app.services import claim_service
+
+router = APIRouter(prefix="/api", tags=["claims"])
+
+
+@router.post("/claims", response_model=ClaimFileResponse)
+def file_claim(payload: ClaimCreate, db: Session = Depends(get_db)):
+    """File a claim. Accepts the exact practice input schema.
+
+    - `claim_id` optional: generated collision-safe CL-xxxx when absent; 409 when a
+      supplied ID already exists.
+    - `reported_at` optional: preserved when supplied, server clock (IST, no suffix) when not.
+    - `vehicle_reg_no` optional: verified against the policy when supplied (customer app
+      convenience; practice requests omit it).
+    - Provisional Stage A statuses: DOCS_PENDING when documents are missing,
+      MANUAL_REVIEW when complete (Level 2 triage replaces this).
+    """
+    claim = claim_service.create_claim(db, payload)
+    return ClaimFileResponse(
+        claim_id=claim.claim_id,
+        status=claim.status,
+        flags=[],
+        estimated_payable_inr=None,
+        missing_documents=claim.missing_documents or [],
+        notifications=[],
+    )

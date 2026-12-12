@@ -1,0 +1,43 @@
+# ---- Secrets & credentials (never commit) ----
+.env
+.env.*
+*.env
+*secret*
+*.key
+*_key.txt
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# ---- Databases (local state, rebuildable from seed) ----
+*.db
+*.sqlite
+*.sqlite3
+
+# ---- Node (future frontends) ----
+node_modules/
+dist/
+build/
+.vite/
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# ---- Buildathon submission artifacts (kept locally, not for the public repo) ----
+# Organizer-supplied documents: redistribution permission unclear, so they stay untracked.
+/1-Problem-Statement.pdf
+/2-Rules-and-API-Contract.pdf
+/templates/
+# OpenCode session log export — preserved unedited on disk for submission (PS 6: AI session logs).
+data/session.json

@@ -1,0 +1,11 @@
+# ClaimDesk backend — tested with these versions (install: pip install -r requirements.txt)
+
+# Runtime
+fastapi>=0.142
+uvicorn>=0.54
+sqlalchemy>=2.0
+pydantic>=2.13
+
+# Testing (httpx is required by fastapi.testclient)
+pytest>=9.2
+httpx>=0.28
