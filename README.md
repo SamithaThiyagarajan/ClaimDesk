@@ -10,6 +10,10 @@ is synthetic.
 | Ops app | claims team working the queue | http://localhost:3001 |
 | Backend | both apps + the judges' check script | http://localhost:8000 (API docs at `/docs`) |
 
+**API documentation:** [`API.md`](API.md) — every implemented endpoint with its
+method, path, purpose, request body, response and example.
+Base URL: `http://localhost:8000`.
+
 ## Run it (3 commands)
 
 One-time setup:
@@ -78,6 +82,18 @@ check_practice.py (judges)  ─┘         │
 - `API.md` — the API contract both frontends consume.
 - `PROJECT_STATUS.md` — what is built, verified and still open.
 
+## What's done, what isn't
+
+**Level 3 option chosen: Not attempted** — this submission is Levels 1 + 2
+(per the brief: "a polished Level 1 plus a correct Level 2 beats a rushed
+attempt at all three levels").
+
+- [x] Level 1 — customer filing + tracking, ops desk, shared backend and database
+- [x] Level 2 — deterministic triage engine, payout calculator, notification
+      outbox, SLA job (`python check_practice.py http://localhost:8000` →
+      **7/7** practice cases match)
+- [ ] Level 3 — not implemented
+
 ## Development evidence
 
 - `DECISION_LOG.md` — the product and technical choices behind ClaimDesk, each
@@ -86,10 +102,10 @@ check_practice.py (judges)  ─┘         │
 - `RESEARCH_LOG.md` — findings from the problem statement, rules & API
   contract, datasets and practice checker, each with its source and the
   implementation it drove.
-- Git history — seven incremental commits (12:59–16:44, 12 Dec 2026), one per
+- Git history — eight incremental commits (12:59–17:13, 12 Dec 2026), one per
   reviewed stage.
-- **OpenCode session exports** — the four original, unedited development
-  transcripts. They are preserved locally and git-ignored
+- **OpenCode session exports** — all five unedited development transcripts.
+  They are preserved locally and git-ignored
   (`.gitignore` rule `data/session*.json`), and are available for separate
   submission to the evaluators:
 
@@ -99,5 +115,6 @@ check_practice.py (judges)  ─┘         │
 | `data/session-backend-complete.json` | 3,557,834 | yes |
 | `data/session-level1-complete.json` | 3,050,842 | yes |
 | `data/session-level2-complete.json` | 3,640,774 | yes |
+| `data/session-final-submission.json` | 3,943,556 | yes |
 
 Sizes and JSON validity verified 12 Dec 2026.

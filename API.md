@@ -65,6 +65,8 @@ sits in DOCS_PENDING / FAST_TRACK_APPROVED / CUSTOMER_CONFIRMATION_PENDING
 Identify the policy while filing (step 1 of the customer flow). Expired
 policies are returned normally — activity is checked at triage (Level 2).
 
+Request body: none (query parameters: `policy_no`, `reg_no`).
+
 Response `200`:
 ```json
 {
@@ -85,6 +87,7 @@ Errors: `404` unknown policy number, `400` registration does not match the polic
 ### `GET /api/garages`
 
 All garages with network membership (cashless only where `network: true`).
+Request body: none.
 Response `200`: `[{"garage_id": "G-01", "name": "Silk Board Motors", "city": "Bengaluru", "network": true}, ...]` (11 items).
 
 ### `POST /api/claims`
@@ -131,6 +134,8 @@ Errors: `409` supplied `claim_id` already exists; `422` validation errors.
 ### `GET /api/claims/{claim_id}/track?policy_no=MP-1006`
 
 Customer tracking. The `policy_no` must match the claim (ownership check).
+
+Request body: none (`policy_no` is a required query parameter).
 
 Response `200`:
 ```json
@@ -192,6 +197,9 @@ document / customer without `policy_no`.
 
 ### `GET /api/claims` — the ops queue
 
+Request body: none (filtering, sorting and paging via the query parameters
+below).
+
 Query parameters:
 
 | Param | Values | Default |
@@ -239,6 +247,8 @@ Response `200`:
 Everything on one screen: claim, policy + vehicle, garage, declarations,
 documents, estimate, flags, SLA state, the engine's triage decision and the
 full audit history.
+
+Request body: none.
 
 Response `200` (abridged):
 ```json
@@ -324,6 +334,8 @@ before the edit.)
 The business vocabularies both apps need — **frontends must not hard-code
 these**; render dropdowns and checklists from this endpoint so rules live only
 in the backend.
+
+Request body: none.
 
 Response `200`:
 ```json
