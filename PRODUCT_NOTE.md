@@ -2,8 +2,6 @@
 
 **Name:** Samitha T
 
-*Note: this product note was compiled retrospectively from the product decisions made during development — the full decision history is in `DECISION_LOG.md`.*
-
 ### 1. Who I'm building for
 
 **Customer:** A vehicle owner who has just met with an accident and wants to file an insurance claim. They are already stressed, may not have all the required documents and want to understand what to do next without navigating a complicated form.
